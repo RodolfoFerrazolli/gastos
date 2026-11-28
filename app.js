@@ -23,6 +23,13 @@
   // Histórico das versões (o mais novo primeiro). Aparece em Configurações > "O que há de novo"
   // e abre sozinho uma vez depois de cada atualização.
   const NOVIDADES = [
+    { titulo: 'Versão 14', itens: [
+      '⛽ <b>Posto no fim do abastecimento:</b> agora ele fica logo antes do Salvar. Se o GPS reconhecer um posto seu, ele já vem escolhido; se não, aparece a coordenada. <b>Toque no Posto</b> para escolher entre os seus postos ou <b>✏️ Cadastrar novo posto</b> (com GPS, com o mapa ou sem localização).',
+      '🔧 <b>Manutenção:</b> a <b>Oficina</b> funciona do mesmo jeito, no fim do formulário.',
+      '👤 <b>Só os seus lugares:</b> os postos e oficinas que outra pessoa lançou num veículo compartilhado não aparecem mais na sua lista.',
+      '✅ <b>Tanque cheio:</b> se o último abastecimento foi de tanque cheio, o novo já vem marcado.',
+      '📍 <b>Mapa:</b> o alfinete voltou a aparecer. Arraste o mapa até ele ficar em cima do lugar, ou toque no lugar.'
+    ] },
     { titulo: 'Versão 13', itens: [
       '👆 <b>Segure o dedo num lançamento</b> (meio segundo) para <b>✏️ Editar</b> ou <b>🗑️ Excluir</b>. Vale em Lançamentos, nos gastos do veículo e nas despesas do grupo. Excluir sempre pergunta antes. Tocar normal continua abrindo para ver.',
       '👥 <b>Despesa do grupo: quem não paga.</b> Em <b>Valor individual</b>, toque no valor da pessoa e escolha <b>não paga (R$ 0,00)</b>: ela participou, mas não paga nada. Os outros dividem o total.',
@@ -290,6 +297,16 @@
   let dialogoAberto = null; // { aoVoltar, entrada }
   let popsPendentes = 0;    // "voltar" feitos pelo app para tirar a entrada de um diálogo
   let aoTerminarPops = [];
+  // V14: a entrada de um diálogo que fechou para abrir outro logo em seguida (folha -> pergunta, janela -> mapa):
+  // em vez de "voltar" e criar outra entrada (o Chrome pularia a nova), a mesma entrada passa para o próximo.
+  let reserva = null;
+  function usarReserva(estado) {
+    if (!reserva) return false;
+    clearTimeout(reserva.relogio);
+    reserva = null;
+    try { history.replaceState(estado, ''); } catch (e) { /* fica o estado anterior */ }
+    return true;
+  }
   function quandoHistoricoPronto(fn) {
     if (popsPendentes) aoTerminarPops.push(fn); else fn();
   }
@@ -306,17 +323,26 @@
         d.aoVoltar();
       });
     }
+    if (usarReserva(Object.assign(estadoTela(), { dialogo: true }))) { d.entrada = true; return; } // V14
     quandoHistoricoPronto(() => {
       if (dialogoAberto !== d) return;
       d.entrada = true;
       history.pushState(Object.assign(estadoTela(), { dialogo: true }), '');
     });
   }
-  function fecharDialogo() {
+  /** passar (V14): outro diálogo (ou o mapa) abre logo em seguida e fica com a mesma entrada do histórico. */
+  function fecharDialogo({ passar = false } = {}) {
     $('dialogo').innerHTML = '';
     const d = dialogoAberto;
     dialogoAberto = null;
-    if (d && d.entrada) { popsPendentes++; history.back(); }
+    if (!d || !d.entrada) return;
+    if (passar && !reserva) {
+      const r = { relogio: null };
+      r.relogio = setTimeout(() => { if (reserva === r) { reserva = null; popsPendentes++; history.back(); } }, 2500);
+      reserva = r;
+      return;
+    }
+    popsPendentes++; history.back();
   }
   // ------------------------------------------------------------------
   //  V8: camadas de tela cheia (foto aberta, câmera, recorte). Cada uma ganha
@@ -334,6 +360,7 @@
     const c = { tipo };
     camada = c;
     const estado = Object.assign(estadoTela(), { camada: tipo });
+    if (usarReserva(estado)) return; // V14: da janela "Cadastrar" para o mapa: a mesma entrada
     quandoHistoricoPronto(() => { if (camada === c) history.pushState(estado, ''); });
   }
   function fecharCamada() {
@@ -349,6 +376,7 @@
       if (!popsPendentes) { const fila = aoTerminarPops; aoTerminarPops = []; fila.forEach(f => f()); }
       return true;
     }
+    if (reserva) { clearTimeout(reserva.relogio); reserva = null; return true; } // V14: a pessoa voltou entre um diálogo e o próximo
     if (!dialogoAberto || camada) return false; // V10: câmera ou foto aberta por cima do diálogo: o "voltar" é dela
     const d = dialogoAberto;
     dialogoAberto = null;
@@ -1124,6 +1152,14 @@
     </div>`;
   }
 
+  /** V14: 'pedir' | 'bloqueada' | '' (o Administrador ligou os avisos neste celular e este app ainda não pode notificar). */
+  function permissaoAvisosAdmin() {
+    try {
+      if (localStorage.getItem('adm_avisos') !== '1' || !('Notification' in window)) return '';
+      if (Notification.permission === 'granted') return '';
+      return Notification.permission === 'denied' ? 'bloqueada' : 'pedir';
+    } catch (e) { return ''; }
+  }
   function alerta(cor, texto, botao, acao) {
     return `<div class="alerta-caixa ${cor}"><span>${esc(texto)}</span>${botao ? `<button class="botao pequeno" data-acao="${acao}">${esc(botao)}</button>` : ''}</div>`;
   }
@@ -1226,6 +1262,11 @@
     if (aguardando && limite && Date.now() - limite < 6 * 3600 * 1000) {
       html.push(alerta('laranja', 'O limite gratuito da IA foi atingido. Os áudios e as notas serão lidos automaticamente mais tarde.'));
     }
+    // V14: neste celular o Administrador recebe avisos (o mesmo endereço do app). No Android, o app aberto por último
+    // decide a permissão de notificação dos dois: sem a permissão aqui, os avisos do Administrador são desligados.
+    const pn = permissaoAvisosAdmin();
+    if (pn === 'pedir') html.push(alerta('laranja', '🔔 Este celular recebe os avisos do Administrador. Para eles não serem desligados, permita as notificações também neste app.', 'Permitir', 'permitir-notificacoes'));
+    if (pn === 'bloqueada') html.push(alerta('laranja', '🔔 Este celular recebe os avisos do Administrador, mas as notificações deste app estão bloqueadas. Ligue em Configurações › Aplicativos › Gastos › Notificações.'));
     if (mostrarAvisoChrome()) {
       // no Chrome a pessoa entra com o mesmo nome e senha; antes disso, o que está pendente precisa ser enviado
       const n = await Sync.pendentes();
@@ -1305,6 +1346,11 @@
     if (acao === 'pedido-ok') {
       const vistos = (await Banco.lerConfig('pedidosVistos', [])).concat(b.dataset.pedido).slice(-50);
       await Banco.gravarConfig('pedidosVistos', vistos);
+      renderInicio();
+    }
+    if (acao === 'permitir-notificacoes') { // V14
+      try { await Notification.requestPermission(); } catch (x) { /* sem pedido */ }
+      if (Notification.permission === 'granted') toast('Pronto: os avisos do Administrador continuam ligados.', 3500);
       renderInicio();
     }
     if (acao === 'atualizar-app' && swEsperando) { pedimosAtualizacao = true; swEsperando.postMessage('atualizar'); }

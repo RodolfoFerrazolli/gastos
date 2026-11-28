@@ -1269,6 +1269,7 @@ const Veiculos = (() => {
       const ultimo = VR.outros.filter(x => x.tipo === 'abastecimento').sort(compararData).pop();
       if (ultimo && ultimo.combustivel) { r.combustivel = ultimo.combustivel; VR.auto.add('combustivel'); }
       if (ultimo && ultimo.formaPagamento) { r.formaPagamento = ultimo.formaPagamento; VR.auto.add('formaPagamento'); }
+      if (ultimo && ultimo.tanqueCheio) r.tanqueCheio = true; // V14: o último foi de tanque cheio: este já vem marcado
       r.precoLitro = r.combustivel ? ultimoPreco(r.combustivel) : null;
     }
     // V11: no formulário, o "Valor total" do abastecimento é o total da bomba (valor pago + desconto)
@@ -1298,7 +1299,10 @@ const Veiculos = (() => {
     '<button type="button" class="limpar-campo oculto" id="vr-local-limpar" aria-label="Apagar o local" title="Apagar o local">×</button></div>';
   // V12: os lugares (postos e oficinas que a pessoa já usou) e a caixa do lugar marcado
   const HTML_LUGARES = '<div id="vr-lugares"></div><div id="vr-caixa-local"></div>';
-  const HTML_POSTO = HTML_LOCAL.replace('>Local</label>', '>Posto</label>').replace('Endereço ou nome do lugar', 'Nome do posto ou endereço') + HTML_LUGARES;
+  // V14: posto (abastecimento) e oficina (manutenção): um campo de tocar, no fim do formulário, antes do Salvar.
+  // O valor continua no campo "vr-local" (escondido); tocar abre a folha com os lugares da pessoa e "Cadastrar novo".
+  const htmlCampoLugar = (rotulo) => `<label for="vr-campo-lugar">${rotulo}</label><input type="hidden" id="vr-local">` +
+    '<button type="button" class="campo-posto" id="vr-campo-lugar"></button>';
   function campoDescricaoHtml(rotulo, exemplo) {
     return `<label for="vr-descricao">${rotulo}</label><textarea id="vr-descricao" rows="3" autocapitalize="sentences" placeholder="${exemplo}"></textarea>`;
   }
@@ -1319,7 +1323,6 @@ const Veiculos = (() => {
           '<div id="vr-ia"></div>' +
           '<div id="vr-audios"></div>' +
           '<div id="vr-bloco-fotos" class="oculto"><label>Fotos do abastecimento</label><div class="fotos" id="vr-fotos"></div></div>' +
-          HTML_POSTO + // V12: o posto vem em cima (com os postos que a pessoa já usou)
           '<label for="vr-combustivel">Combustível</label>' +
           '<div class="linha-combustivel"><select id="vr-combustivel"></select>' +
             '<label class="marcar"><input type="checkbox" id="vr-tanque"> Tanque cheio</label></div>' +
@@ -1336,7 +1339,7 @@ const Veiculos = (() => {
           '<button type="button" class="link-pequeno" id="vr-tem-desconto">🏷️ Teve desconto?</button>' +
           `<div id="vr-desc-bloco" class="oculto">${campoValorHtml('vr-desconto', 'Desconto (R$) <small class="opcional">(opcional)</small>')}` +
           '<div class="valor-pago" id="vr-pago"></div></div>' +
-          campoDataHtml() + HTML_PAGAMENTO;
+          campoDataHtml() + HTML_PAGAMENTO + htmlCampoLugar('Posto'); // V14: o posto vai para o fim
         break;
       case 'manutencao':
         // V11: nome (opcional) e os itens: quantidade × valor de cada; o total acompanha a soma até a pessoa mudar
@@ -1346,7 +1349,7 @@ const Veiculos = (() => {
           '<label>Serviços e peças <small class="opcional">(quantidade × valor de cada)</small></label><div id="vr-itens"></div>' +
           '<button type="button" class="botao pequeno" id="vr-add-item">+ Adicionar item</button>' +
           '<div id="vr-pneus"></div>' + // V12: quais pneus foram trocados
-          campoValorHtml('vr-valor', 'Valor total (R$)') + '<small class="dica" id="vr-soma"></small>' + HTML_LOCAL + HTML_LUGARES + HTML_PAGAMENTO;
+          campoValorHtml('vr-valor', 'Valor total (R$)') + '<small class="dica" id="vr-soma"></small>' + HTML_PAGAMENTO + htmlCampoLugar('Oficina'); // V14
         break;
       case 'seguro':
         html = campoDataHtml() +
@@ -1407,7 +1410,10 @@ const Veiculos = (() => {
     VR.lugar = null;
     VR.marcadoNoMapa = false;
     VR.enderecoMapa = '';
-    if ($('vr-lugares')) renderLugaresReg(); // V12
+    VR.detectado = null; // V14
+    VR.cadastradoAgora = '';
+    VR.nomeVisto = null;
+    if ($('vr-lugares') || $('vr-campo-lugar')) renderLugaresReg(); // V12
     if ($('vr-km')) $('vr-km').value = textoKm(r.hodometro);
     if ($('vr-seguradora')) {
       $('vr-seguradora').value = r.seguradora || '';
@@ -1620,6 +1626,7 @@ const Veiculos = (() => {
   function atualizarXLocal() {
     const x = $('vr-local-limpar');
     if (x) x.classList.toggle('oculto', !$('vr-local').value || !!VR.somenteLeitura);
+    if ($('vr-campo-lugar')) renderCampoLugar(); // V14
   }
   function limparLocal() {
     const c = $('vr-local');
@@ -1635,7 +1642,7 @@ const Veiculos = (() => {
   }
   // ---- V12: lugares no formulário (postos e oficinas que a pessoa já usou; o lugar marcado) ----
   async function renderLugaresReg() {
-    if (!VR || !$('vr-lugares')) return;
+    if (!VR || (!$('vr-lugares') && !$('vr-campo-lugar'))) return;
     const token = VR.token;
     const cat = Lugares.catDeReg(VR.r);
     if (!cat) return;
@@ -1644,6 +1651,17 @@ const Veiculos = (() => {
     const nome = Lugares.nomeDoLocal($('vr-local').value);
     const igual = nome ? lista.find(g => Lugares._normalizar(g.nome) === Lugares._normalizar(nome) || g.chaves.has(Lugares._normalizar(nome))) : null;
     VR.lugar = igual || null;
+    if ($('vr-campo-lugar')) { // V14: o campo de tocar
+      if (VR.detectado && (!igual || VR.detectado.g.id !== igual.id)) VR.detectado = null;
+      let det2 = null;
+      if (!VR.detectado && !igual && VR.modo === 'novo' && VR.gpsAparelho && !VR.marcadoNoMapa) det2 = await Lugares.perto(VR.gpsAparelho, cat);
+      if (!VR || VR.token !== token) return;
+      VR.nomeVisto = Lugares._normalizar(nome);
+      // o GPS reconheceu um lugar da pessoa e ela ainda não escolheu: já vem escolhido
+      if (det2 && (VR.auto.has('local') || !$('vr-local').value.trim())) { VR.detectado = det2; escolherLugarReg(det2.g, true); return; }
+      renderCampoLugar();
+      return;
+    }
     const det = VR.modo === 'novo' && VR.gps && !VR.marcadoNoMapa ? await Lugares.perto(VR.gps, cat) : null;
     if (!VR || VR.token !== token) return;
     $('vr-lugares').innerHTML = VR.somenteLeitura ? '' : Lugares.chipsHtml({
@@ -1654,9 +1672,10 @@ const Veiculos = (() => {
     if (det && !igual && (VR.auto.has('local') || !$('vr-local').value.trim())) { escolherLugarReg(det.g); return; }
     renderCaixaLocal();
   }
-  function escolherLugarReg(g) {
+  function escolherLugarReg(g, peloGps) {
     const c = $('vr-local');
     if (!c || !g) return;
+    if (!peloGps && VR.detectado && VR.detectado.g.id !== g.id) VR.detectado = null; // V14
     c.value = g.endereco ? `${g.nome} — ${g.endereco}` : g.nome;
     atualizarXLocal();
     VR.auto.delete('local');
@@ -1670,10 +1689,11 @@ const Veiculos = (() => {
     const g = await Lugares.porId(id);
     if (!g || !VR) return;
     VR.alterado = true;
+    VR.cadastradoAgora = ''; // V14
     escolherLugarReg(g);
     if (VR.modo === 'novo' && !Lugares.temPonto(g)) {
       const pos = await Lugares.talvezGuardarPonto(g);
-      if (pos && VR) { VR.gps = pos; renderLugaresReg(); }
+      if (pos && VR) { VR.gps = pos; VR.gpsAparelho = pos; renderLugaresReg(); }
     }
   }
   /** A caixa do lugar: "✓ Lugar marcado no mapa" + endereço + "Mudar no mapa" e "Estou aqui agora". */
@@ -1689,6 +1709,183 @@ const Veiculos = (() => {
       '<div class="linha-botoes"><button class="botao pequeno" type="button" id="vr-mudar-mapa">🗺️ Mudar no mapa</button>' +
       '<button class="botao pequeno" type="button" id="vr-estou-aqui">📍 Estou aqui agora</button></div></div>' +
       (VR.marcadoNoMapa && nome ? `<small class="dica-lugar">Da próxima vez que você escrever “${esc(nome)}”, o app já usa este lugar.</small>` : '');
+  }
+  // ---- V14: o campo do posto / da oficina (tocar abre a folha com os lugares da pessoa) ----
+  function textosCat(cat) {
+    return cat === 'posto'
+      ? { o: 'o posto', seu: 'Nenhum posto seu aqui', qual: 'Qual posto?', sub: 'Os seus postos: os que você já usou ou cadastrou. O preço é o último que você pagou lá.',
+        fav: '⭐ Favoritos', outros: 'Outros postos que você já usou', novo: 'Cadastrar novo posto', nome: 'Nome do posto', ex: 'Ex.: Posto Ipiranga Centro', esteja: 'no posto',
+        ondeFica: 'Onde fica o posto?', aqui: 'Cadastrar o posto aqui', jaTem: 'Você já tem um posto com esse nome: ele ficou escolhido.' }
+      : { o: 'a oficina', seu: 'Nenhuma oficina sua aqui', qual: 'Qual oficina?', sub: 'As suas oficinas: as que você já usou ou cadastrou.',
+        fav: '⭐ Favoritas', outros: 'Outras oficinas que você já usou', novo: 'Cadastrar nova oficina', nome: 'Nome da oficina', ex: 'Ex.: Oficina do Zé', esteja: 'na oficina',
+        ondeFica: 'Onde fica a oficina?', aqui: 'Cadastrar a oficina aqui', jaTem: 'Você já tem uma oficina com esse nome: ela ficou escolhida.' };
+  }
+  function renderCampoLugar() {
+    const b = $('vr-campo-lugar');
+    if (!b || !VR) return;
+    const cat = Lugares.catDeReg(VR.r);
+    const T = textosCat(cat);
+    const valor = ($('vr-local').value || '').trim();
+    const nome = Lugares.nomeDoLocal(valor);
+    // o nome mudou (a IA leu a nota, por exemplo): procura de novo entre os lugares da pessoa
+    if (VR.nomeVisto !== null && VR.nomeVisto !== undefined && Lugares._normalizar(nome) !== VR.nomeVisto) {
+      VR.nomeVisto = Lugares._normalizar(nome);
+      if (VR.lugar && Lugares._normalizar(VR.lugar.nome) !== VR.nomeVisto) VR.lugar = null;
+      renderLugaresReg();
+    }
+    let ic = Lugares.infoCat(cat).ic;
+    let titulo;
+    let linha = '';
+    let classe = '';
+    const g = VR.lugar;
+    if (g) {
+      titulo = g.nome;
+      classe = 'conhecido';
+      if (VR.cadastradoAgora === 'gps') linha = '📍 Cadastrado agora, com o GPS (da próxima vez já vem escolhido)';
+      else if (VR.cadastradoAgora === 'mapa') linha = '🗺️ Cadastrado agora, com o mapa (da próxima vez já vem escolhido)';
+      else if (VR.detectado && VR.detectado.g.id === g.id) linha = ['📍 Você está aqui', Lugares.textoDistancia(VR.detectado.d), g.endereco].filter(Boolean).join(' · ');
+      else if (Lugares.temPonto(g)) linha = g.endereco || '📍 lugar marcado';
+      else { linha = 'Sem localização: dá para marcar no mapa depois, em Configurações › Meus lugares'; classe = 'sem-local'; }
+    } else if (nome) {
+      titulo = nome;
+      linha = Lugares.enderecoDoLocal(valor);
+    } else if (valor || (VR.auto.has('local') && VR.localCoordenadas)) {
+      ic = '📍';
+      titulo = VR.auto.has('local') && VR.localCoordenadas ? VR.localCoordenadas : valor;
+      linha = T.seu + '. Toque para escolher ' + T.o + '.';
+      classe = 'coord';
+    } else {
+      titulo = VR.buscandoGps ? 'Buscando a localização…' : 'Toque para escolher ' + T.o;
+      classe = 'vazio';
+    }
+    // valor da coordenada com o endereço já trocado pelo GPS: continua mostrando a coordenada
+    if (!g && nome && VR.auto.has('local') && VR.localCoordenadas) {
+      ic = '📍'; titulo = VR.localCoordenadas; linha = T.seu + '. Toque para escolher ' + T.o + '.'; classe = 'coord';
+    }
+    b.className = 'campo-posto' + (classe ? ' ' + classe : '');
+    b.disabled = !!VR.somenteLeitura;
+    b.innerHTML = `<span class="cp-ic" aria-hidden="true">${ic}</span><span class="cp-tx"><b>${esc(titulo)}</b>${linha ? `<small>${esc(linha)}</small>` : ''}</span>` +
+      (VR.somenteLeitura ? '' : '<span class="cp-seta" aria-hidden="true">▾</span>');
+  }
+  /** O último preço pago naquele posto (do combustível escolhido; se não tiver, do último abastecimento lá). */
+  function precoNoLugar(g) {
+    const comb = $('vr-combustivel') ? $('vr-combustivel').value : '';
+    const us = (g.usos || []).filter(u => u.tipo === 'reg' && u.precoLitro > 0);
+    const u = us.filter(x => !comb || x.combustivel === comb).pop() || us.pop();
+    if (!u) return '';
+    return `${u.combustivel || "Combustível"} ${brl3(u.precoLitro)} · ${dataCurta(u.data)}`;
+  }
+  async function abrirFolhaLugar() {
+    if (!VR || VR.somenteLeitura) return;
+    const token = VR.token;
+    const cat = Lugares.catDeReg(VR.r);
+    const T = textosCat(cat);
+    const lista = await Lugares.daCategoria(cat);
+    if (!VR || VR.token !== token) return;
+    const aqui = VR.gpsAparelho || null;
+    const marcado = VR.lugar ? VR.lugar.id : '';
+    const info = Lugares.infoCat(cat);
+    const linha = (g) => {
+      const l1 = Lugares.temPonto(g)
+        ? `<small>${esc([g.endereco, aqui ? Lugares.textoDistancia(Lugares.distancia(aqui, g)) : ''].filter(Boolean).join(' · ') || '📍 lugar marcado')}</small>`
+        : '<small class="sem">⚠️ lugar ainda não marcado</small>';
+      let l2;
+      if (cat === 'posto') { const p = precoNoLugar(g); l2 = p ? `<small class="preco">${esc(p)}</small>` : (g.qtd ? '' : '<small>cadastrado por você</small>'); }
+      else l2 = g.qtd ? `<small>${g.qtd === 1 ? '1 ' + info.um + ' · em ' + Lugares.dataBR(g.ultima) : g.qtd + ' ' + info.varios + ' · a última em ' + Lugares.dataBR(g.ultima)}</small>` : '<small>cadastrada por você</small>';
+      return `<button type="button" class="pf-lin${g.id === marcado ? ' marcado' : ''}" data-lugar-folha="${esc(g.id)}"${VR.modo === 'novo' && !Lugares.temPonto(g) ? ' data-pergunta="1"' : ''}><span class="pf-ic" aria-hidden="true">${g.fav ? '⭐' : info.ic}</span>` +
+        `<span class="pf-tx"><b>${esc(g.nome)}</b>${l1}${l2}</span>${g.id === marcado ? '<span class="pf-ok" aria-hidden="true">✓</span>' : ''}</button>`;
+    };
+    const favs = lista.filter(g => g.fav);
+    const outros = lista.filter(g => !g.fav);
+    const html = '<div class="fundo-dialogo folha-fundo" id="pf-fundo"><div class="dialogo g-folha posto-folha" role="dialog" aria-label="' + esc(T.qual) + '">' +
+      `<div class="puxador"></div><h3>${esc(T.qual)}</h3><p class="sub">${esc(T.sub)}</p>` +
+      (favs.length ? `<div class="pf-sec">${esc(T.fav)}</div>` + favs.map(linha).join('') : '') +
+      (outros.length ? `<div class="pf-sec">${esc(T.outros)}</div>` + outros.map(linha).join('') : '') +
+      (!lista.length ? '<p class="dica" style="margin:10px 2px 0">Nenhum ainda. Cadastre o primeiro.</p>' : '') +
+      `<div class="pf-acoes"><button class="botao" type="button" id="pf-cadastrar">✏️ ${esc(T.novo)}</button></div></div></div>`;
+    App().abrirDialogo(html, () => { /* só fecha */ }, { fora: true });
+    const caixa = $('dialogo');
+    caixa.querySelectorAll('[data-lugar-folha]').forEach((el) => {
+      // sem lugar marcado: vem a pergunta "Você está no X agora?" (fica com a mesma entrada do histórico)
+      el.onclick = () => { const id = el.dataset.lugarFolha; App().fecharDialogo({ passar: !!el.dataset.pergunta }); if (VR && VR.token === token) tocarLugarReg(id); };
+    });
+    $('pf-cadastrar').onclick = () => { App().fecharDialogo({ passar: true }); if (VR && VR.token === token) cadastrarLugarNovo(); };
+  }
+  /** "Cadastrar novo posto/oficina": o nome e Cadastrar com GPS, com Mapa ou sem localização. */
+  function cadastrarLugarNovo() {
+    if (!VR || VR.somenteLeitura) return;
+    const token = VR.token;
+    const cat = Lugares.catDeReg(VR.r);
+    const T = textosCat(cat);
+    const op = (k, ic, t, sub, cls) => `<button class="botao cad-op${cls ? ' ' + cls : ''}" type="button" data-cad="${k}"><b>${ic} ${t}</b><small>${sub}</small></button>`;
+    App().abrirDialogo('<div class="fundo-dialogo"><div class="dialogo" role="dialog" aria-label="' + esc(T.novo) + '">' +
+      `<h2>${esc(T.novo)}</h2><label for="cl-nome">${esc(T.nome)}</label>` +
+      `<input id="cl-nome" autocomplete="off" autocapitalize="words" maxlength="80" placeholder="${esc(T.ex)}"><p class="erro" id="cl-erro"></p>` +
+      '<div class="botoes coluna">' +
+      op('gps', '📍', 'Cadastrar com GPS', 'usa onde o celular está agora (esteja ' + T.esteja + ')', 'primario') +
+      op('mapa', '🗺️', 'Cadastrar com Mapa', 'você marca no mapa onde fica') +
+      op('sem', '📝', 'Cadastrar sem localização', 'só o nome; dá para marcar no mapa depois') +
+      '<button class="botao" type="button" data-cad="voltar">Voltar</button></div></div></div>', () => { /* só fecha */ });
+    const erro = (t) => { const e = $('cl-erro'); if (e) e.textContent = t; };
+    setTimeout(() => { const c = $('cl-nome'); if (c) c.focus(); }, 60);
+    $('dialogo').querySelectorAll('[data-cad]').forEach((btn) => {
+      btn.onclick = async () => {
+        const k = btn.dataset.cad;
+        if (k === 'voltar') { App().fecharDialogo(); return; }
+        const nome = ($('cl-nome').value || '').replace(/\s+/g, ' ').trim();
+        if (nome.length < 2) { erro('Escreva o nome.'); $('cl-nome').focus(); return; }
+        const ja = (await Lugares.doNome(nome, cat))[0];
+        if (ja) { App().fecharDialogo({ passar: VR.modo === 'novo' && !Lugares.temPonto(ja) }); toast(T.jaTem, 3500); if (VR && VR.token === token) tocarLugarReg(ja.id); return; }
+        const base = { id: '', nome, categoria: cat, endereco: '', lat: null, lng: null, cnpj: '', favorito: null, nomes: [], guardado: false };
+        if (k === 'sem') {
+          const x = await Lugares.guardar(base, { pontoManual: false });
+          App().fecharDialogo();
+          await usarLugarCadastrado(token, x.id, 'sem');
+          return;
+        }
+        if (k === 'gps') {
+          const botoes = $('dialogo').querySelectorAll('[data-cad]');
+          botoes.forEach(x => { x.disabled = true; });
+          btn.querySelector('small').textContent = 'buscando a localização…';
+          erro('');
+          const pos = await App().obterLocalizacao(15000);
+          if (!$('cl-nome')) return; // a janela fechou
+          if (!pos) {
+            botoes.forEach(x => { x.disabled = false; });
+            btn.querySelector('small').textContent = 'usa onde o celular está agora (esteja ' + T.esteja + ')';
+            erro('Não foi possível pegar a localização. Confira se o GPS está ligado e se o app pode usá-lo, ou use o Mapa.');
+            return;
+          }
+          let endereco = '';
+          try { endereco = (await Api.chamar('endereco', { lat: pos.lat, lng: pos.lng }, { tempoMs: 8000 })).endereco || ''; } catch (e) { /* sem endereço */ }
+          const x = await Lugares.guardar(base, { lat: pos.lat, lng: pos.lng, pontoManual: true, endereco });
+          if (VR && VR.token === token) VR.gpsAparelho = pos;
+          App().fecharDialogo();
+          await usarLugarCadastrado(token, x.id, 'gps');
+          return;
+        }
+        if (k === 'mapa') {
+          App().fecharDialogo({ passar: true });
+          const ponto = VR && (VR.gpsAparelho || VR.gps);
+          const p = await Lugares.escolherNoMapa({ titulo: T.ondeFica, sub: nome, botao: T.aqui, lat: ponto && ponto.lat, lng: ponto && ponto.lng,
+            dica: 'Arraste o mapa até o alfinete ficar em cima ' + (cat === 'posto' ? 'do posto' : 'da oficina') + ', ou toque no lugar. Dá para aumentar com dois dedos.' });
+          if (!p) return;
+          const x = await Lugares.guardar(base, { lat: p.lat, lng: p.lng, pontoManual: true, endereco: p.endereco || '' });
+          await usarLugarCadastrado(token, x.id, 'mapa');
+        }
+      };
+    });
+  }
+  async function usarLugarCadastrado(token, id, como) {
+    if (!VR || VR.token !== token) return;
+    const g = await Lugares.porId(id);
+    if (!g || !VR || VR.token !== token) return;
+    VR.alterado = true;
+    VR.detectado = null;
+    VR.cadastradoAgora = como;
+    escolherLugarReg(g);
+    toastSalvo(como === 'sem' ? 'Cadastrado (sem localização)' : 'Cadastrado');
+    App().agendarSync(1500); // o lugar novo vai para o servidor (os outros celulares da conta recebem)
   }
   async function mudarLocalNoMapa() {
     if (!VR) return;
@@ -1747,18 +1944,23 @@ const Veiculos = (() => {
     if (!campo || !VR) return;
     if (forcar) toast('Buscando a sua localização…', 2500);
     campo.placeholder = 'Buscando a localização…';
+    VR.buscandoGps = true; // V14
+    if ($('vr-campo-lugar')) renderCampoLugar();
     App().obterLocalizacao().then(async (pos) => {
       if (!VR || VR.token !== token) return;
       const c = $('vr-local');
       if (!c) return;
+      VR.buscandoGps = false;
       c.placeholder = 'Endereço ou nome do lugar';
       if (!pos) {
         if (forcar) toast('Não foi possível pegar a localização. Confira se o GPS está ligado e se o app pode usá-lo.', 5000);
         else c.placeholder = 'Digite o local (o GPS não respondeu)';
+        if ($('vr-campo-lugar')) renderCampoLugar();
         return;
       }
       VR.gps = pos;
-      if (!forcar && $('vr-lugares')) { await renderLugaresReg(); if (!VR || VR.token !== token || VR.lugar) return; } // V12: "Você está no X"
+      VR.gpsAparelho = pos; // V14: a distância dos lugares na folha
+      if (!forcar && ($('vr-lugares') || $('vr-campo-lugar'))) { await renderLugaresReg(); if (!VR || VR.token !== token || VR.lugar) return; } // V12: "Você está no X"
       if (!forcar && !VR.auto.has('local')) return; // a pessoa já escreveu o local: guarda só as coordenadas
       const coord = textoCoordenadas(pos);
       c.value = coord;
@@ -2503,6 +2705,7 @@ const Veiculos = (() => {
       // V12: lugares
       case 'vr-mudar-mapa': mudarLocalNoMapa(); break;
       case 'vr-estou-aqui': estouAquiAgora(); break;
+      case 'vr-campo-lugar': abrirFolhaLugar(); break; // V14
       case 'vr-camera': tirarFotoGaleria(); break;
       // V11
       case 'vr-tem-desconto': mostrarDesconto(true); VR.alterado = true; break;

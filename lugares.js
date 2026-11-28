@@ -83,7 +83,8 @@ const Lugares = (() => {
     (await Banco.todos('registros')).forEach((r) => {
       const cat = catDeReg(r);
       const nome = nomeDoLocal(r.local);
-      if (!cat || r.excluirPendente || !veic.has(r.veiculoId) || !nome) return;
+      // V14: só os lugares da própria pessoa (o que outra pessoa lançou num veículo compartilhado não entra)
+      if (!cat || r.excluirPendente || r.meu === false || !veic.has(r.veiculoId) || !nome) return;
       lista.push({
         nome, chave: normalizar(nome), cat, cnpj: r.cnpj || '', lat: r.lat != null ? Number(r.lat) : null, lng: r.lng != null ? Number(r.lng) : null,
         endereco: enderecoDoLocal(r.local), data: r.data || '', tipo: 'reg', id: r.id, combustivel: r.combustivel || '', precoLitro: r.precoLitro
@@ -258,12 +259,14 @@ const Lugares = (() => {
   }
 
   /** Abre o mapa. Devolve { lat, lng, endereco } ou null. */
-  function escolherNoMapa({ lat = null, lng = null, titulo = 'Marcar o lugar', sub = '' } = {}) {
+  function escolherNoMapa({ lat = null, lng = null, titulo = 'Marcar o lugar', sub = '', botao = 'Usar este lugar', dica = '' } = {}) {
     if (M) fecharMapa(null);
     return new Promise((resolver) => {
       if (typeof L === 'undefined') { toast('O mapa não carregou. Confira a internet e tente de novo.'); resolver(null); return; }
       $('ml-titulo').textContent = titulo;
       $('ml-sub').textContent = sub;
+      $('ml-usar').textContent = botao; // V14: "Cadastrar o posto aqui"
+      $('ml-dica').textContent = dica || 'Arraste o mapa até o alfinete ficar em cima do lugar, ou toque no lugar. Dá para aumentar com dois dedos.';
       $('ml-end').textContent = 'Arraste o mapa…';
       $('mapa-lugar').classList.remove('oculto');
       document.body.classList.add('sem-rolagem');
@@ -276,6 +279,7 @@ const Lugares = (() => {
       M = { mapa, resolver, relogio: null, ultimo: null };
       mapa.on('movestart', () => { $('ml-end').textContent = '…'; });
       mapa.on('moveend', () => buscarEnderecoDoCentro());
+      mapa.on('click', (e) => { if (e && e.latlng) mapa.panTo(e.latlng); }); // V14: tocar no lugar leva o alfinete até lá
       setTimeout(() => { if (M && M.mapa === mapa) { mapa.invalidateSize(); buscarEnderecoDoCentro(); } }, 120);
       if (!temInicio) irParaOndeEstou(true);
     });
@@ -607,6 +611,7 @@ const Lugares = (() => {
     ehTela, ir, mostrar, podeSair, aoSincronizar, invalidar, sincronizar, pendentes,
     indice, daCategoria, porId, perto, doNome, guardar, marcarPontoDoNome, pontoPeloNome, talvezGuardarPonto,
     escolherNoMapa, mapaAberto, fecharMapa: () => fecharMapa(null), chipsHtml, infoCat, catDeLanc, catDeReg, nomeDoLocal, temPonto,
+    enderecoDoLocal, textoDistancia, distancia, dataBR, // V14: o campo do posto/oficina
     // usados nos testes
     _normalizar: normalizar, _aprenderPonto: aprenderPonto, _distancia: distancia, _mapaAtual: () => (M ? M.mapa : null)
   };

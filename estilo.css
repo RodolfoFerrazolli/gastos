@@ -1156,3 +1156,46 @@ textarea.cresce { resize: none; overflow: hidden; min-height: 48px; line-height:
 .ac-res b.vermelho { color: #b3261e; } .ac-res b.verde { color: #1f7a45; }
 .ac-res small { display: block; color: #6b7785; font-size: 13px; margin-top: 2px; }
 .ac-res hr { border: 0; border-top: 1px solid var(--borda); margin: 9px 0; }
+
+/* =====================================================================  V14  ===================================================================== */
+/* o campo do posto / da oficina (tocar para escolher) */
+.campo-posto { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; border: 1px solid var(--borda); background: #fff;
+  border-radius: 12px; padding: 10px 12px; min-height: 56px; font: inherit; color: var(--azul); cursor: pointer; }
+.campo-posto:active { background: var(--azul-claro); }
+.campo-posto .cp-ic { font-size: 22px; flex: none; width: 28px; text-align: center; }
+.campo-posto .cp-tx { flex: 1; min-width: 0; }
+.campo-posto .cp-tx b { display: block; font-size: 16.5px; color: var(--azul); overflow-wrap: anywhere; }
+.campo-posto .cp-tx small { display: block; font-size: 13px; color: #6b7785; margin-top: 2px; line-height: 1.35; }
+.campo-posto .cp-seta { flex: none; color: #7d93a8; font-size: 15px; border-left: 1px solid #e3e9ef; padding-left: 10px; align-self: stretch; display: flex; align-items: center; }
+.campo-posto.conhecido { border-color: #bfe0cb; background: #f4fbf6; }
+.campo-posto.conhecido .cp-tx small { color: #3f7a55; }
+.campo-posto.sem-local { border-color: #f0d2a8; background: #fffaf2; }
+.campo-posto.sem-local .cp-tx small { color: #9a5a12; }
+.campo-posto.coord .cp-tx b { font-variant-numeric: tabular-nums; font-weight: 600; color: #3c556e; }
+.campo-posto.vazio .cp-tx b { color: #7d8b99; font-weight: 600; }
+.campo-posto:disabled { background: #eef1f4; cursor: default; }
+/* a folha "Qual posto?" / "Qual oficina?" */
+.posto-folha h3 { margin: 0 0 2px; color: var(--azul); font-size: 19px; }
+.posto-folha .sub { color: var(--cinza); font-size: 13.5px; margin: 0 0 6px; line-height: 1.4; }
+.pf-sec { font-size: 12.5px; font-weight: 800; color: #6b7785; text-transform: uppercase; letter-spacing: .03em; margin: 14px 2px 2px; }
+.pf-lin { width: 100%; display: flex; gap: 11px; align-items: flex-start; text-align: left; border: 1px solid var(--borda); background: #fff; border-radius: 13px;
+  padding: 10px 12px; margin-top: 8px; font: inherit; color: var(--azul); cursor: pointer; }
+.pf-lin:active { background: var(--azul-claro); }
+.pf-lin.marcado { border-color: #2f6fb0; background: #eef4f9; box-shadow: 0 0 0 1px #2f6fb0 inset; }
+.pf-lin .pf-ic { font-size: 19px; line-height: 1.25; flex: none; width: 24px; text-align: center; }
+.pf-lin .pf-tx { flex: 1; min-width: 0; }
+.pf-lin .pf-tx b { display: block; font-size: 16px; color: var(--azul); }
+.pf-lin .pf-tx small { display: block; color: #6b7785; font-size: 13px; margin-top: 2px; line-height: 1.35; }
+.pf-lin .pf-tx small.preco { color: #1f7a45; font-weight: 600; }
+.pf-lin .pf-tx small.sem { color: #b45f06; font-weight: 600; }
+.pf-lin .pf-ok { color: #2f6fb0; font-weight: 800; font-size: 18px; align-self: center; }
+.pf-acoes { margin-top: 14px; padding-top: 12px; border-top: 1px solid #e6ecf1; }
+.pf-acoes .botao { width: 100%; justify-content: flex-start; text-align: left; min-height: 50px; font-size: 16px; font-weight: 700; }
+/* "Cadastrar novo posto": os botões com uma linha de explicação */
+.dialogo .botoes.coluna .cad-op { width: 100%; display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 2px; padding: 11px 14px; min-height: 58px; }
+.cad-op b { font-size: 16px; } .cad-op small { font-size: 12.5px; font-weight: 500; opacity: .85; }
+.botao.primario.cad-op small { color: #e3edf7; opacity: 1; }
+/* o mapa: o desenho do mapa (Leaflet) fica EMBAIXO do alfinete, da dica e do botão de onde estou */
+.ml-mapa { z-index: 1; isolation: isolate; }
+.ml-alfinete, .ml-dica, .ml-onde { z-index: 4; }
+.mapa-lugar .topo, .ml-baixo { z-index: 5; }
