@@ -12,10 +12,14 @@ const Pneus = (() => {
   const $ = (id) => document.getElementById(id);
   const U = () => Veiculos._util;
   const esc = (s) => App().esc(s);
-  const POS = ['de', 'dd', 'te', 'td', 'estepe'];
-  const QUATRO = ['de', 'dd', 'te', 'td'];
-  const NOME = { de: 'Dianteiro esquerdo', dd: 'Dianteiro direito', te: 'Traseiro esquerdo', td: 'Traseiro direito', estepe: 'Estepe' };
-  const ATALHOS = { quatro: ['de', 'dd', 'te', 'td'], frente: ['de', 'dd'], tras: ['te', 'td'] };
+  const POS_CARRO = ['de', 'dd', 'te', 'td', 'estepe'];
+  const POS_MOTO = ['fr', 'tr']; // V15: a moto tem 2 pneus e não tem estepe
+  const TODOS = POS_CARRO.concat(POS_MOTO);
+  const NOME = { de: 'Dianteiro esquerdo', dd: 'Dianteiro direito', te: 'Traseiro esquerdo', td: 'Traseiro direito', estepe: 'Estepe', fr: 'Dianteiro', tr: 'Traseiro' };
+  const ATALHOS = { quatro: ['de', 'dd', 'te', 'td'], frente: ['de', 'dd'], tras: ['te', 'td'], dois: ['fr', 'tr'] };
+  const ehMoto = (v) => !!(v && v.tipo === 'moto');
+  const posDo = (v) => (ehMoto(v) ? POS_MOTO : POS_CARRO);
+  let POS = POS_CARRO; // as posições do veículo da vez
 
   const temPneu = (t) => /\bpneus?\b/i.test(String(t || ''));
   const fmtKm = (n) => Math.round(Number(n)).toLocaleString('pt-BR') + ' km';
@@ -37,7 +41,7 @@ const Pneus = (() => {
   function eventos(v, regs, excetoId) {
     const lista = [];
     const ini = (v && v.pneusInicio) || {};
-    POS.forEach((p) => {
+    posDo(v).forEach((p) => {
       const x = ini[p];
       if (!x || (!x.data && x.km == null)) return;
       lista.push({ pos: p, data: x.data || '', km: x.km != null ? Number(x.km) : null, marca: x.marca || '', medida: x.medida || '', antigo: true,
@@ -45,7 +49,7 @@ const Pneus = (() => {
     });
     regs.forEach((r) => {
       if (r.id === excetoId || r.excluirPendente || r.tipo !== 'manutencao' || !r.pneus || !(r.pneus.pos || []).length) return;
-      const pos = r.pneus.pos.filter(p => POS.includes(p));
+      const pos = r.pneus.pos.filter(p => posDo(v).includes(p));
       const comValor = itensDePneu(r).filter(i => i.valor != null);
       const soma = comValor.reduce((s, i) => s + Number(i.valor), 0);
       const mm = (r.pneus.marca || r.pneus.medida) ? { marca: r.pneus.marca || '', medida: r.pneus.medida || '' } : separarMarcaMedida((itensDePneu(r)[0] || {}).nome);
@@ -62,7 +66,7 @@ const Pneus = (() => {
     const evs = eventos(v, regs, excetoId);
     const atual = {};
     const vidas = [];
-    POS.forEach((p) => {
+    posDo(v).forEach((p) => {
       const meus = evs.filter(e => e.pos === p);
       for (let i = 0; i + 1 < meus.length; i++) {
         const de = meus[i];
@@ -78,7 +82,7 @@ const Pneus = (() => {
   function antesDe(v, regs, excetoId, data, km) {
     const evs = eventos(v, regs, excetoId).filter(e => !data || !e.data || e.data < data || (e.data === data && km != null && e.km != null && e.km < km));
     const r = {};
-    POS.forEach((p) => { const m = evs.filter(e => e.pos === p); r[p] = m.length ? m[m.length - 1] : null; });
+    posDo(v).forEach((p) => { const m = evs.filter(e => e.pos === p); r[p] = m.length ? m[m.length - 1] : null; });
     return r;
   }
 
@@ -107,10 +111,11 @@ const Pneus = (() => {
 
   /** Nome de um conjunto de pneus: "Os 4", "Dianteiros (2)", "Traseiro esquerdo"... */
   function nomeGrupo(pos) {
-    const s = POS.filter(p => pos.includes(p));
+    const s = TODOS.filter(p => pos.includes(p));
     const sem = s.filter(p => p !== 'estepe');
     let t;
-    if (sem.length === 4) t = 'Os 4';
+    if (sem.length === 2 && sem.join() === 'fr,tr') t = 'Os 2';
+    else if (sem.length === 4) t = 'Os 4';
     else if (sem.length === 2 && sem.join() === 'de,dd') t = 'Dianteiros (2)';
     else if (sem.length === 2 && sem.join() === 'te,td') t = 'Traseiros (2)';
     else t = sem.map(p => NOME[p]).join(', ');
@@ -125,6 +130,7 @@ const Pneus = (() => {
   let F = null; // { r, v, outros, pos: Set, aberto, aoMudar }
 
   function iniciarForm({ r, v, outros, somenteLeitura, aoMudar }) {
+    POS = posDo(v);
     F = { r, v, outros: outros || [], pos: new Set(((r.pneus && r.pneus.pos) || []).filter(p => POS.includes(p))), aberto: false, somenteLeitura, aoMudar };
     F.aberto = F.pos.size > 0;
     desenharForm();
@@ -153,8 +159,15 @@ const Pneus = (() => {
     const sub = (p) => (F.pos.has(p) ? 'NOVO ✓' : antes[p] ? (antes[p].data ? 'desde ' + dataBR(antes[p].data) : 'desde ' + fmtKm(antes[p].km)) : 'sem registro');
     const igual = (lista) => lista.length === [...F.pos].filter(p => p !== 'estepe').length && lista.every(p => F.pos.has(p));
     const porItem = itensDoForm().some(i => temPneu(i.nome));
-    caixa.innerHTML = '<div class="pn-bloco"><div class="pn-tit">🛞 Quais pneus foram trocados?</div>' +
-      `<div class="pn-sub">${porItem ? 'Apareceu porque tem “Pneu” nos itens. ' : ''}Toque nos pneus trocados: o app guarda a data e o km de cada um para dizer quanto ele durou.</div>` +
+    const cab = '<div class="pn-bloco"><div class="pn-tit">🛞 Quais pneus foram trocados?</div>' +
+      `<div class="pn-sub">${porItem ? 'Apareceu porque tem “Pneu” nos itens. ' : ''}Toque nos pneus trocados: o app guarda a data e o km de cada um para dizer quanto ele durou.</div>`;
+    if (ehMoto(F.v)) { // V15: moto
+      caixa.innerHTML = cab + '<div class="pn-moto">' + botaoPneu('fr', 'e', sub('fr'), F.pos.has('fr')) + CORPO_MOTO + botaoPneu('tr', 'e', sub('tr'), F.pos.has('tr')) + '</div>' +
+        (F.somenteLeitura ? '' : `<div class="pn-rapidos"><button class="chip${igual(ATALHOS.dois) ? ' on' : ''}" type="button" data-pn-atalho="dois">Os 2</button></div>`) +
+        resumoForm(antes, data, km) + '</div>';
+      return;
+    }
+    caixa.innerHTML = cab +
       '<div class="pn-carro">' + botaoPneu('de', 'e', sub('de'), F.pos.has('de')) + '<div class="pn-corpo" aria-hidden="true"><span>▲ FRENTE</span></div>' +
       botaoPneu('dd', 'd', sub('dd'), F.pos.has('dd')) + botaoPneu('te', 'e', sub('te'), F.pos.has('te')) + botaoPneu('td', 'd', sub('td'), F.pos.has('td')) + '</div>' +
       `<button type="button" class="pn-estepe${F.pos.has('estepe') ? ' on' : ''}" data-pn="estepe" aria-pressed="${F.pos.has('estepe')}"${F.somenteLeitura ? ' disabled' : ''}>` +
@@ -165,6 +178,8 @@ const Pneus = (() => {
         `<button class="chip${igual(ATALHOS.tras) ? ' on' : ''}" type="button" data-pn-atalho="tras">Os 2 de trás</button></div>`) +
       resumoForm(antes, data, km) + '</div>';
   }
+
+  const CORPO_MOTO = '<div class="pn-corpo-moto" aria-hidden="true"><span>▲ FRENTE</span><i></i><i></i><span></span></div>';
 
   function kmDoForm() {
     const t = ($('vr-km') && $('vr-km').value) || '';
@@ -239,6 +254,7 @@ const Pneus = (() => {
     const v = await U().veiculoAtivo(dados.veiculoId);
     if (!v) return false;
     if (RP.veiculoId !== v.id) RP.antiga = null;
+    POS = posDo(v);
     RP.veiculoId = v.id;
     RP.ordem = (await Banco.lerConfig('ordemPneus', 'recentes')) || 'recentes';
     $('rp-sub').textContent = `${v.modelo} · ${v.placa}`;
@@ -275,6 +291,7 @@ const Pneus = (() => {
     const d = await dadosDoVeiculo();
     const corpo = $('rp-corpo');
     if (!d) { corpo.innerHTML = ''; return; }
+    POS = posDo(d.v);
     if (RP.antiga) { corpo.innerHTML = htmlAntiga(); prepararAntiga(); return; }
     const h = historico(d.v, d.regs);
     const somenteLeitura = d.v.meu === false;
@@ -288,9 +305,11 @@ const Pneus = (() => {
     }
     const kmHoje = kmAtual(d.v, d.regs);
     const hoje = hojeISO();
-    let html = '<div class="grupo"><div class="grupo-titulo">Pneus de agora</div><div class="pn-carro">' +
-      pnFixo('de', 'e', h.atual.de, kmHoje) + '<div class="pn-corpo" aria-hidden="true"><span>▲ FRENTE</span></div>' +
-      pnFixo('dd', 'd', h.atual.dd, kmHoje) + pnFixo('te', 'e', h.atual.te, kmHoje) + pnFixo('td', 'd', h.atual.td, kmHoje) + '</div>';
+    const moto = ehMoto(d.v);
+    let html = '<div class="grupo"><div class="grupo-titulo">Pneus de agora</div>' + (moto
+      ? '<div class="pn-moto">' + pnFixo('fr', 'e', h.atual.fr, kmHoje) + CORPO_MOTO + pnFixo('tr', 'e', h.atual.tr, kmHoje) + '</div>'
+      : '<div class="pn-carro">' + pnFixo('de', 'e', h.atual.de, kmHoje) + '<div class="pn-corpo" aria-hidden="true"><span>▲ FRENTE</span></div>' +
+        pnFixo('dd', 'd', h.atual.dd, kmHoje) + pnFixo('te', 'e', h.atual.te, kmHoje) + pnFixo('td', 'd', h.atual.td, kmHoje) + '</div>');
     // uma linha para cada troca que está no carro agora (ex.: dianteiros juntos)
     const agora = {};
     POS.forEach((p) => { const e = h.atual[p]; if (e) (agora[e.chave] = agora[e.chave] || { e, pos: [] }).pos.push(p); });
@@ -301,7 +320,7 @@ const Pneus = (() => {
         (g.e.data && tempo(g.e.data, hoje) ? ' · ' + tempo(g.e.data, hoje) : '');
       html += linhaTq(esc(nomeGrupo(g.pos) + (marca ? ' · ' + marca : '')), meta, km == null ? '—' : km < 100 ? 'novos' : fmtKm(km));
     });
-    if (!h.atual.estepe) html += '<div class="pn-evento">Estepe: nenhuma troca registrada.</div>';
+    if (!moto && !h.atual.estepe) html += '<div class="pn-evento">Estepe: nenhuma troca registrada.</div>';
     html += '</div>';
     // quanto duraram (agrupados: os pneus que entraram e saíram juntos)
     const grupos = {};
@@ -336,13 +355,15 @@ const Pneus = (() => {
   function htmlAntiga() {
     const A = RP.antiga;
     const igual = (l) => !A.escolher && l.length === A.pos.size && l.every(p => A.pos.has(p));
+    const atalhos = POS === POS_MOTO
+      ? `<button class="chip${igual(ATALHOS.dois) ? ' on' : ''}" type="button" data-pa="dois">Os 2</button>`
+      : `<button class="chip${igual(ATALHOS.quatro) ? ' on' : ''}" type="button" data-pa="quatro">Os 4</button>` +
+        `<button class="chip${igual(ATALHOS.frente) ? ' on' : ''}" type="button" data-pa="frente">Os 2 da frente</button>` +
+        `<button class="chip${igual(ATALHOS.tras) ? ' on' : ''}" type="button" data-pa="tras">Os 2 de trás</button>`;
     return '<div class="grupo"><div class="grupo-titulo">Informar uma troca antiga</div>' +
       '<label for="rp-a-data">Quando foi?</label><button type="button" class="campo-data" id="rp-a-data"></button>' +
       `<label for="rp-a-km">Hodômetro (km) <small class="opcional">(se lembrar)</small></label><input id="rp-a-km" inputmode="numeric" autocomplete="off" value="${A.km != null ? A.km.toLocaleString('pt-BR') : ''}">` +
-      '<label>Quais pneus?</label><div class="pn-rapidos">' +
-      `<button class="chip${igual(ATALHOS.quatro) ? ' on' : ''}" type="button" data-pa="quatro">Os 4</button>` +
-      `<button class="chip${igual(ATALHOS.frente) ? ' on' : ''}" type="button" data-pa="frente">Os 2 da frente</button>` +
-      `<button class="chip${igual(ATALHOS.tras) ? ' on' : ''}" type="button" data-pa="tras">Os 2 de trás</button>` +
+      '<label>Quais pneus?</label><div class="pn-rapidos">' + atalhos +
       `<button class="chip${A.escolher ? ' on' : ''}" type="button" data-pa="escolher">Escolher…</button></div>` +
       (A.escolher ? '<div class="pn-escolher">' + POS.map(p => `<button type="button" class="chip${A.pos.has(p) ? ' on' : ''}" data-pa-pos="${p}">${NOME[p]}</button>`).join('') + '</div>' : '') +
       `<label for="rp-a-marca">Marca e medida <small class="opcional">(opcional)</small></label><input id="rp-a-marca" autocapitalize="words" autocomplete="off" placeholder="Ex.: Goodyear Kelly Edge 165/70 R13" value="${esc(A.marca || '')}">` +
@@ -395,7 +416,7 @@ const Pneus = (() => {
       const t = ev.target;
       if (t.closest('button.campo-data')) { U().abrirCalendario(t.closest('button.campo-data')); return; }
       if (t.closest('#rp-antiga')) {
-        RP.antiga = { data: '', km: null, pos: new Set(ATALHOS.quatro), escolher: false, marca: '' };
+        RP.antiga = { data: '', km: null, pos: new Set(POS === POS_MOTO ? ATALHOS.dois : ATALHOS.quatro), escolher: false, marca: '' };
         await desenhar();
         window.scrollTo(0, 0);
         return;
@@ -434,7 +455,7 @@ const Pneus = (() => {
   ligar();
 
   return {
-    preparar, iniciarForm, atualizarForm: desenharForm, lerForm, textoVer, temPneu,
+    preparar, iniciarForm, atualizarForm: desenharForm, lerForm, textoVer, temPneu, ehMoto,
     // usados nos testes
     _historico: historico, _separarMarcaMedida: separarMarcaMedida, _tempo: tempo, _nomeGrupo: nomeGrupo
   };

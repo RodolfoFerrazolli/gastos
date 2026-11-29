@@ -23,6 +23,13 @@
   // Histórico das versões (o mais novo primeiro). Aparece em Configurações > "O que há de novo"
   // e abre sozinho uma vez depois de cada atualização.
   const NOVIDADES = [
+    { titulo: 'Versão 15', itens: [
+      '📡 <b>Radar de Preços</b> (na tela inicial): onde você pagou <b>menos</b> em cada item das notas, com o maior, a média, o último e todas as compras. Na aba <b>⛽ Combustível</b>, o preço do litro e os seus postos do mais barato para o mais caro. O botão <b>📅</b> escolhe o período.',
+      '🔗 <b>Mesmo produto, nomes diferentes:</b> no Radar, o app mostra os itens que parecem o mesmo produto. Toque em <b>Juntar</b> ou <b>São diferentes</b>. No item também dá para juntar com outro, mudar o nome ou separar.',
+      '🔎 <b>Filtro no extrato:</b> em Lançamentos, na frente de Extrato, escolha o período (30, 60, 90 dias ou todos) e o que mostrar (lançamentos, veículos ou grupos). Com filtro, os totais viram <b>(filtrado)</b>.',
+      '🏍️ <b>Carro ou moto:</b> no cadastro do veículo, escolha o tipo. Na moto, os pneus são 2 (dianteiro e traseiro), sem estepe. Os veículos que já existem ficam como carro: na sua moto, é só editar e tocar em Moto.',
+      '👥 <b>Grupos: cada um paga direto para quem pagou a despesa.</b> No Acertar, cada Pix mostra <b>de onde vem</b>. Em Saldos, <b>toque numa pessoa</b> para ver para quem ela paga, o que recebe e por quê. Os Pix já marcados continuam valendo.'
+    ] },
     { titulo: 'Versão 14', itens: [
       '⛽ <b>Posto no fim do abastecimento:</b> agora ele fica logo antes do Salvar. Se o GPS reconhecer um posto seu, ele já vem escolhido; se não, aparece a coordenada. <b>Toque no Posto</b> para escolher entre os seus postos ou <b>✏️ Cadastrar novo posto</b> (com GPS, com o mapa ou sem localização).',
       '🔧 <b>Manutenção:</b> a <b>Oficina</b> funciona do mesmo jeito, no fim do formulário.',
@@ -627,7 +634,7 @@
       else irParaBase(destino);
       return;
     }
-    for (const Mod of [Grupos, Lugares]) {
+    for (const Mod of [Grupos, Lugares, Radar]) {
       // telas dos grupos (V9) e dos lugares (V12): igual às dos veículos
       if (!Mod.ehTela(telaAtual)) continue;
       const destino = history.state;
@@ -657,6 +664,7 @@
     if (destino && Veiculos.ehTela(destino.tela)) { Veiculos.mostrar(destino.tela, destino.dados); return; }
     if (destino && Grupos.ehTela(destino.tela)) { Grupos.mostrar(destino.tela, destino.dados); return; }
     if (destino && Lugares.ehTela(destino.tela)) { Lugares.mostrar(destino.tela, destino.dados); return; } // V12
+    if (destino && Radar.ehTela(destino.tela)) { Radar.mostrar(destino.tela, destino.dados); return; } // V15
     if (destino && destino.tela === 'config') { abrirConfig(false); return; } // V12: voltando de Meus lugares
     if (destino && destino.tela === 'lancamentos') exibirLancamentos(false);
     else exibirInicio();
@@ -1164,6 +1172,48 @@
     return `<div class="alerta-caixa ${cor}"><span>${esc(texto)}</span>${botao ? `<button class="botao pequeno" data-acao="${acao}">${esc(botao)}</button>` : ''}</div>`;
   }
 
+  // ------------------------------------------------------------------
+  //  V15: filtro do extrato (tela Lançamentos). Fica até limpar ou fechar o app.
+  // ------------------------------------------------------------------
+  const EXT = { dias: 0, mostrar: 'tudo' };
+  const EXT_MOSTRAR = { tudo: ['🏷️', 'Tudo'], lancamentos: ['🧾', 'Lançamentos'], veiculos: ['🚗', 'Veículos'], grupos: ['👥', 'Grupos'] };
+  function filtrarExtrato(itens) {
+    let desde = 0;
+    if (EXT.dias) { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - EXT.dias + 1); desde = d.getTime(); }
+    return itens.filter(x => (!desde || x.quando >= desde) && (EXT.mostrar === 'tudo' || x.fonte === EXT.mostrar));
+  }
+  function desenharFiltrosExtrato() {
+    const m = EXT_MOSTRAR[EXT.mostrar] || EXT_MOSTRAR.tudo;
+    $('ext-filtros').innerHTML = `<button type="button" class="ext-f${EXT.dias ? ' on' : ''}" data-ext="abrir">📅 ${EXT.dias ? EXT.dias + ' dias' : 'Todos os dias'} ▾</button>` +
+      `<button type="button" class="ext-f${EXT.mostrar !== 'tudo' ? ' on' : ''}" data-ext="abrir">${m[0]} ${m[1]} ▾</button>`;
+    const partes = [];
+    if (EXT.mostrar !== 'tudo') partes.push({ lancamentos: 'lançamentos', veiculos: 'veículos', grupos: 'grupos' }[EXT.mostrar]);
+    if (EXT.dias) partes.push(`últimos ${EXT.dias} dias`);
+    $('ext-aviso').innerHTML = partes.length ? `<div class="ext-aviso"><span>Mostrando só: ${esc(partes.join(', '))}</span><button type="button" data-ext="limpar">Limpar filtro</button></div>` : '';
+  }
+  function abrirFiltroExtrato() {
+    const R = { dias: EXT.dias, mostrar: EXT.mostrar };
+    const chips = () => '<div class="folha-sec">Período</div><div class="chips-f">' +
+      [[30, '30 dias'], [60, '60 dias'], [90, '90 dias'], [0, 'Todos']].map(([v, t]) => `<button type="button" class="chip${R.dias === v ? ' on' : ''}" data-ext-dias="${v}">${t}</button>`).join('') + '</div>' +
+      '<div class="folha-sec">Mostrar</div><div class="chips-f">' +
+      Object.keys(EXT_MOSTRAR).map(k => `<button type="button" class="chip${R.mostrar === k ? ' on' : ''}" data-ext-mostrar="${k}">${k === 'tudo' ? '' : EXT_MOSTRAR[k][0] + ' '}${EXT_MOSTRAR[k][1]}</button>`).join('') + '</div>';
+    abrirDialogo('<div class="fundo-dialogo folha-fundo" id="ext-fundo"><div class="dialogo g-folha" role="dialog" aria-label="Filtrar o extrato">' +
+      '<div class="puxador" aria-hidden="true"></div><h3>Filtrar o extrato</h3><div id="ext-chips">' + chips() + '</div>' +
+      '<p class="sub ext-nota">Veículos: todos os gastos dos veículos (abastecimentos, manutenções e despesas). Grupos: o que você pagou nos grupos.</p>' +
+      '<div class="botoes"><button class="botao" type="button" id="ext-limpar">Limpar</button><button class="botao primario" type="button" id="ext-pronto">Pronto</button></div></div></div>',
+    () => { /* só fecha */ }, { fora: true });
+    $('ext-chips').addEventListener('click', (e) => {
+      const d = e.target.closest('[data-ext-dias]');
+      const m = e.target.closest('[data-ext-mostrar]');
+      if (d) R.dias = Number(d.dataset.extDias);
+      if (m) R.mostrar = m.dataset.extMostrar;
+      if (d || m) $('ext-chips').innerHTML = chips();
+    });
+    const aplicar = (dias, mostrar) => { EXT.dias = dias; EXT.mostrar = mostrar; fecharDialogo(); renderInicio(); };
+    $('ext-limpar').onclick = () => aplicar(0, 'tudo');
+    $('ext-pronto').onclick = () => aplicar(R.dias, R.mostrar);
+  }
+
   async function renderInicio() {
     if (removido) return;
     const perfil = await Perfil.obter();
@@ -1181,15 +1231,25 @@
     const doVeiculo = await Veiculos.paraInicio();
     // V9: dos grupos, só o que saiu do bolso da pessoa (a despesa que ela pagou, pelo valor cheio, e o acerto que ela pagou)
     const doGrupo = await Grupos.paraInicio();
-    const itens = lancs.map(l => ({ quando: l.dataHora || 0, valor: l.valorTotal, l }))
-      .concat(doVeiculo.concat(doGrupo).map(g => ({ quando: g.quando, valor: g.valor, html: g.html, resumo: g.resumo, comHora: g.comHora })))
+    const itens = lancs.map(l => ({ quando: l.dataHora || 0, valor: l.valorTotal, l, fonte: 'lancamentos' }))
+      .concat(doVeiculo.map(g => ({ quando: g.quando, valor: g.valor, html: g.html, resumo: g.resumo, comHora: g.comHora, fonte: 'veiculos' })))
+      .concat(doGrupo.map(g => ({ quando: g.quando, valor: g.valor, html: g.html, resumo: g.resumo, comHora: g.comHora, fonte: 'grupos' })))
       .sort((a, b) => b.quando - a.quando);
 
     const hoje = chaveDia(Date.now());
     const comValor = itens.filter(x => x.valor != null);
     const totalHoje = comValor.filter(x => chaveDia(x.quando) === hoje).reduce((s, x) => s + Number(x.valor), 0);
     const total = comValor.reduce((s, x) => s + Number(x.valor), 0);
-    $('totais').innerHTML = `<div><small>Hoje</small> <b>${brl(Math.round(totalHoje * 100) / 100)}</b></div><div><small>Total lançado</small> <b>${brl(Math.round(total * 100) / 100)}</b></div>`;
+    // V15: o extrato da tela Lançamentos pode ser filtrado (a tela inicial continua com tudo)
+    const filtrando = EXT.dias || EXT.mostrar !== 'tudo';
+    const itensExt = filtrando ? filtrarExtrato(itens) : itens;
+    const comValorExt = itensExt.filter(x => x.valor != null);
+    const hojeExt = comValorExt.filter(x => chaveDia(x.quando) === hoje).reduce((s, x) => s + Number(x.valor), 0);
+    const totalExt = comValorExt.reduce((s, x) => s + Number(x.valor), 0);
+    const f = filtrando ? ' class="filt"' : '';
+    $('totais').innerHTML = `<div><small${f}>Hoje${filtrando ? ' (filtrado)' : ''}</small> <b>${brl(Math.round(hojeExt * 100) / 100)}</b></div>` +
+      `<div><small${f}>Total lançado${filtrando ? ' (filtrado)' : ''}</small> <b>${brl(Math.round(totalExt * 100) / 100)}</b></div>`;
+    desenharFiltrosExtrato();
     // tela inicial (V7): Hoje e Total, o último lançamento e o resumo dos veículos
     $('ini-numeros').innerHTML = `<div><small>Hoje</small><b>${brl(Math.round(totalHoje * 100) / 100)}</b></div><div><small>Total lançado</small><b>${brl(Math.round(total * 100) / 100)}</b></div>`;
     const ult = itens[0];
@@ -1203,14 +1263,17 @@
         '<div>Último: ' + esc([ult.l ? descricaoLanc(ult.l) : ult.resumo, ult.valor != null ? brl(ult.valor) : '', quandoCurto(ult.quando, ult.l ? true : ult.comHora)].filter(Boolean).join(' · ')) + '</div>';
     Veiculos.resumoInicio().then((r) => { $('ini-veiculos').textContent = r.texto; }).catch(() => { /* fica como estava */ });
     Grupos.resumoInicio().then((h) => { $('ini-grupos').innerHTML = h; }).catch(() => { /* fica como estava */ });
+    Radar.resumoInicio().then((h) => { $('ini-radar').innerHTML = h; }).catch(() => { /* fica como estava */ }); // V15
     Grupos.cartaoLancamentos().then((h) => { $('lc-grupos').innerHTML = h; }).catch(() => { /* fica como estava */ });
 
     if (!itens.length) {
       $('lista').innerHTML = '<div class="vazio">Nenhum lançamento ainda.<br>Toque no <b>+</b> lá embaixo para lançar seu primeiro gasto (por voz, foto ou texto).</div>';
+    } else if (!itensExt.length) {
+      $('lista').innerHTML = '<div class="vazio">Nada aqui com esse filtro.</div>';
     } else {
       let html = '';
       let diaAtual = '';
-      itens.forEach(x => {
+      itensExt.forEach(x => {
         const k = chaveDia(x.quando);
         if (k !== diaAtual) { diaAtual = k; html += `<div class="dia">${esc(rotuloDia(x.quando))}</div>`; }
         html += x.l ? cartao(x.l, porLanc[x.l.id] || []) : x.html;
@@ -1408,6 +1471,12 @@
   // Depois de salvar, o "voltar" leva para a tela de onde a pessoa veio.
   const LANCAR = { voz: () => abrirVoz(), foto: () => abrirFoto(), texto: () => abrirNovoTexto() };
   function lancar(tipo) { if (LANCAR[tipo]) LANCAR[tipo](); }
+  $('tela-lancamentos').addEventListener('click', (e) => { // V15: filtro do extrato
+    const b = e.target.closest('[data-ext]');
+    if (!b) return;
+    if (b.dataset.ext === 'limpar') { EXT.dias = 0; EXT.mostrar = 'tudo'; renderInicio(); return; }
+    abrirFiltroExtrato();
+  });
   $('lc-mais').addEventListener('click', async () => {
     const tipo = await menuMais('Lançar', [
       { valor: 'voz', id: 'lm-voz', icone: '🎤', texto: 'Lançar por voz' },
@@ -1419,8 +1488,9 @@
   $('btn-lancamentos').addEventListener('click', () => exibirLancamentos());
   $('btn-veiculos').addEventListener('click', () => Veiculos.abrirLista());
   $('btn-grupos').addEventListener('click', () => Grupos.abrirLista());
+  $('btn-radar').addEventListener('click', () => Radar.abrir()); // V15
   $('lc-grupos').addEventListener('click', (e) => { if (e.target.closest('[data-acao="abrir-grupos"]')) Grupos.abrirSaldos(); });
-  ['btn-lancamentos', 'btn-veiculos', 'btn-grupos'].forEach((id) => $(id).addEventListener('keydown', (e) => {
+  ['btn-lancamentos', 'btn-veiculos', 'btn-grupos', 'btn-radar'].forEach((id) => $(id).addEventListener('keydown', (e) => {
     if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); $(id).click(); }
   }));
   $('lc-voltar').onclick = () => voltar();
@@ -2475,6 +2545,7 @@
       if (Grupos.ehTela(telaAtual)) Grupos.aoSincronizar();
       Lugares.invalidar(); // V12: os lugares aprendem com o que chegou
       if (Lugares.ehTela(telaAtual)) Lugares.aoSincronizar();
+      if (Radar.ehTela(telaAtual)) Radar.aoSincronizar(); // V15
       buscarPedidos();
       talvezPedirEmail(); // logo depois da atualização para a V5, o servidor avisa aqui que a conta está sem e-mail
       return;

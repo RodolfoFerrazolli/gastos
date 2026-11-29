@@ -27,7 +27,8 @@ const Sync = (() => {
     'enderecoDe', 'alteradoPor', 'cnpj']; // V11: de onde veio o endereço; quem mexeu por último ("IA" = entrou direto: ✨)
   // Veículos (V4; a cor entrou na V5)
   const CAMPOS_VEICULO = ['montadora', 'modelo', 'ano', 'placa', 'cor', 'observacao', 'alteradoEm',
-    'tanque', 'pneusInicio']; // V12: capacidade do tanque e a troca antiga dos pneus
+    'tanque', 'pneusInicio', // V12: capacidade do tanque e a troca antiga dos pneus
+    'tipo']; // V15: carro ou moto
   // do veículo, só o servidor sabe: se é da conta ("meu") ou compartilhado com ela, e quem é o dono (V5)
   const CAMPOS_VEICULO_SERVIDOR = ['meu', 'dono'];
   const CAMPOS_REGISTRO = ['veiculoId', 'tipo', 'data', 'valor', 'formaPagamento', 'descricao', 'hodometro', 'combustivel',
@@ -815,6 +816,8 @@ const Sync = (() => {
 
       // L) lugares (V12): o que a pessoa corrigiu (nome, ponto, favorito) vai e volta para os outros celulares da conta
       if (typeof Lugares !== 'undefined') await item(() => Lugares.sincronizar({ enviar: !somenteBaixar }), resumo, 'lugares');
+      // R) Radar de Preços (V15): os itens que a pessoa juntou vão e voltam para os outros celulares da conta
+      if (typeof Radar !== 'undefined') await item(() => Radar.sincronizar({ enviar: !somenteBaixar }), resumo, 'radar');
 
       // 6) novidades do servidor (histórico da conta, outros celulares, IA, administrador, endereços, listas)
       const desde = (await Banco.lerConfig('desde', 0)) || 0;

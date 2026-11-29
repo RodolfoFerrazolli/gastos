@@ -140,6 +140,9 @@
     <div class="bloco-ini" id="btn-grupos" role="button" tabindex="0">
       <div class="bloco-topo"><div><div class="bloco-titulo">👥 Grupos</div><div class="bloco-sub" id="ini-grupos"></div></div><span class="seta" aria-hidden="true">›</span></div>
     </div>
+    <div class="bloco-ini" id="btn-radar" role="button" tabindex="0">
+      <div class="bloco-topo"><div><div class="bloco-titulo">📡 Radar de Preços</div><div class="bloco-sub" id="ini-radar"></div></div><span class="seta" aria-hidden="true">›</span></div>
+    </div>
     <div class="espaco-fim"></div>
   </section>
 
@@ -152,9 +155,41 @@
     </header>
     <div id="lc-grupos" class="lc-grupos"></div>
     <div class="totais" id="totais"></div>
-    <div class="extrato-titulo">Extrato</div>
+    <div class="extrato-titulo ext-linha"><span>Extrato</span><span class="ext-filtros" id="ext-filtros"></span></div>
+    <div id="ext-aviso"></div>
     <div id="lista" class="com-fab"></div>
     <button id="lc-mais" class="fab" type="button" aria-label="Lançar" title="Lançar"><span aria-hidden="true">+</span></button>
+  </section>
+
+  <!-- ============ RADAR DE PREÇOS (V15) ============ -->
+  <section id="tela-radar" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="rdr-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">📡 Radar de Preços</div><div class="topo-sub">onde você pagou menos</div></div>
+      <span></span>
+    </header>
+    <div class="rd-busca"><input id="rdr-busca" type="search" placeholder="🔎 Buscar um item (ex.: arroz)" autocomplete="off"><button class="bt-filtro" type="button" id="rdr-periodo">📅 Tudo ▾</button></div>
+    <div class="abas-rel rd-abas" id="rdr-abas"><button type="button" data-rd-aba="produtos" class="ativa">🛒 Produtos</button><button type="button" data-rd-aba="combustivel">⛽ Combustível</button></div>
+    <div id="rdr-corpo"></div>
+    <div class="espaco-fim"></div>
+  </section>
+  <section id="tela-radar-item" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="rdi-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo" id="rdi-titulo">Item</div><div class="topo-sub" id="rdi-sub"></div></div>
+      <span></span>
+    </header>
+    <div id="rdi-corpo"></div>
+    <div class="espaco-fim"></div>
+  </section>
+  <section id="tela-radar-parecidos" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="rdp-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">Itens parecidos</div><div class="topo-sub">confira e junte com um toque</div></div>
+      <span></span>
+    </header>
+    <div id="rdp-corpo"></div>
+    <div class="espaco-fim"></div>
   </section>
 
   <!-- ============ VER (V10): lançamento, gasto do veículo ou despesa do grupo, só para olhar; o lápis edita ============ -->
@@ -401,6 +436,9 @@
       <span></span>
     </header>
     <div class="conteudo">
+      <label>Tipo</label>
+      <div class="tipo-veic" id="vf-tipo"><button type="button" data-tipo="carro" class="on" aria-pressed="true">🚗 Carro</button><button type="button" data-tipo="moto" aria-pressed="false">🏍️ Moto</button></div>
+      <small class="dica oculto" id="vf-tipo-dica">Na moto, os pneus são 2 (dianteiro e traseiro) e não tem estepe.</small>
       <label for="vf-montadora">Montadora</label>
       <input id="vf-montadora" list="vf-montadoras" autocapitalize="words" autocomplete="off" placeholder="Ex.: Chevrolet">
       <datalist id="vf-montadoras"></datalist>
@@ -702,6 +740,7 @@
   <script src="pneus.js"></script>
   <script src="vendor/leaflet.js"></script>
   <script src="lugares.js"></script>
+  <script src="radar.js"></script>
   <script src="exportar.js"></script>
   <script src="pedidos-fundo.js"></script>
   <script src="melhorias.js"></script>

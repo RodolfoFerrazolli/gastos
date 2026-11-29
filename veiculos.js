@@ -401,7 +401,7 @@ const Veiculos = (() => {
       else if ((comp[v.id] || []).length) meta.push('👥 compartilhado');
       if (ehMeu(v) && !v.cor) meta.push('<span class="aviso-km">⚠️ sem cor</span>');
       return `<div class="cartao" data-veiculo="${esc(v.id)}" role="button">` +
-        `<div class="corpo"><div class="desc">🚗 ${esc(v.modelo)}</div><div class="meta">${meta.join(' · ')}</div></div>` +
+        `<div class="corpo"><div class="desc">${iconeVeiculo(v)} ${esc(v.modelo)}</div><div class="meta">${meta.join(' · ')}</div></div>` +
         `<div class="direita"><span class="valor">${brl(Math.round((totais[v.id] || 0) * 100) / 100)}</span>` +
         `${v.sync === 'pendente' ? '<span class="selo fila">Na fila</span>' : ''}</div></div>`;
     }).join('');
@@ -462,6 +462,7 @@ const Veiculos = (() => {
     $('vf-cor').value = v ? v.cor || '' : '';
     $('vf-obs').value = v ? v.observacao || '' : '';
     $('vf-tanque').value = v && Number(v.tanque) > 0 ? fmtNum(v.tanque, v.tanque % 1 ? 1 : 0) : ''; // V12
+    marcarTipo(v && v.tipo === 'moto' ? 'moto' : 'carro'); // V15
     VF.tanqueBusca = { chave: v ? chaveBuscaTanque(v.montadora, v.modelo, v.ano) : '', res: null };
     $('vf-tanque-res').innerHTML = '';
     contarLetrasObs();
@@ -475,6 +476,14 @@ const Veiculos = (() => {
     $('vf-excluir').classList.toggle('oculto', !v);
     return true;
   }
+
+  // V15: carro ou moto
+  function marcarTipo(t) {
+    VF.tipo = t === 'moto' ? 'moto' : 'carro';
+    document.querySelectorAll('#vf-tipo [data-tipo]').forEach((b) => { const on = b.dataset.tipo === VF.tipo; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    $('vf-tipo-dica').classList.toggle('oculto', VF.tipo !== 'moto');
+  }
+  const iconeVeiculo = (v) => (v && v.tipo === 'moto' ? '🏍️' : '🚗');
 
   async function salvarVeiculo() {
     const erro = (m) => { $('vf-erro').textContent = m; };
@@ -500,7 +509,7 @@ const Veiculos = (() => {
     let v = VF.id ? await Banco.obter('veiculos', VF.id) : null;
     if (VF.id && (!v || v.excluirPendente)) { toast('Este veículo não existe mais.'); VF.alterado = false; App().voltar(); return; }
     if (!v) v = { id: novoId(), criadoEm: agora, versaoBase: 0 };
-    Object.assign(v, { montadora, modelo, ano, placa, cor, observacao, tanque: tanque || null, alteradoEm: agora, sync: 'pendente' });
+    Object.assign(v, { montadora, modelo, ano, placa, cor, observacao, tanque: tanque || null, tipo: VF.tipo === 'moto' ? 'moto' : 'carro', alteradoEm: agora, sync: 'pendente' });
     const botao = $('vf-salvar');
     botao.disabled = true;
     try {
@@ -783,7 +792,7 @@ const Veiculos = (() => {
       if (r.local) meta.push(r.local);
     }
     if (autor) meta.push('por ' + autor);
-    if (veiculo) meta[0] = '🚗 ' + nomeVeiculo(veiculo); // tela inicial (V6): a data já está no título do dia
+    if (veiculo) meta[0] = iconeVeiculo(veiculo) + ' ' + nomeVeiculo(veiculo); // tela inicial (V6): a data já está no título do dia
     let metaHtml = meta.filter(Boolean).map(esc).join(' · ');
     // os avisos são botões: tocar explica o porquê (V5)
     const aviso = (tipo, texto) => ` · <button type="button" class="aviso-km aviso-botao" data-aviso="${tipo}" data-id="${esc(r.id)}">⚠️ ${texto}</button>`;
@@ -2985,6 +2994,12 @@ const Veiculos = (() => {
       renderFotosVeiculo();
     });
     $('vf-excluir').onclick = excluirVeiculo;
+    $('vf-tipo').addEventListener('click', (e) => { // V15
+      const b = e.target.closest('[data-tipo]');
+      if (!b || b.dataset.tipo === VF.tipo) return;
+      marcarTipo(b.dataset.tipo);
+      VF.alterado = true;
+    });
     $('tela-veiculo-form').addEventListener('input', (e) => {
       VF.alterado = true;
       $('vf-erro').textContent = '';
