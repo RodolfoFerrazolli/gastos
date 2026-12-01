@@ -22,9 +22,9 @@ const Pneus = (() => {
   let POS = POS_CARRO; // as posições do veículo da vez
 
   const temPneu = (t) => /\bpneus?\b/i.test(String(t || ''));
-  const fmtKm = (n) => Math.round(Number(n)).toLocaleString('pt-BR') + ' km';
+  const NUM_INT = new Intl.NumberFormat('pt-BR'); // guardado (v17)
+  const fmtKm = (n) => NUM_INT.format(Math.round(Number(n))) + ' km';
   const dataBR = (d) => (d ? d.split('-').reverse().join('/') : '');
-  const brl = (v) => App().brl(v);
 
   /**
    * "Pirelli P400 165/70 R13" → marca "Pirelli P400", medida "165/70 R13".

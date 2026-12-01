@@ -7,6 +7,10 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
+  "related_applications": [
+    { "platform": "webapp", "url": "https://rodolfoferrazolli.github.io/gastos/manifest.webmanifest" }
+  ],
+  "prefer_related_applications": false,
   "background_color": "#f4f7fa",
   "theme_color": "#1d3a5c",
   "icons": [

@@ -90,7 +90,8 @@ const Melhorias = (() => {
     74: 'Grupo: Acertar uma despesa',
     75: 'Grupo: Você tem a receber / Você deve',
     76: 'Grupo: Cobrar (desligada)',
-    77: 'Relatório: Pneus · Informar uma troca antiga'
+    77: 'Relatório: Pneus · Informar uma troca antiga',
+    78: 'Fotos do veículo (tiradas no cadastro, pela Galeria)' // v17
   };
   const LISTA = { manutencao: 20, seguro: 23, ipva: 26, licenciamento: 28, multa: 30, outros: 32, galeria: 34 };
   const ITEM = { abastecimento: 19, manutencao: 21, seguro: 24, ipva: 27, licenciamento: 29, multa: 31, outros: 33, galeria: 35 };
@@ -134,7 +135,7 @@ const Melhorias = (() => {
       else if (tela === 'v-menu') num = tipo === 'impostos' ? 25 : 22;
       else if (tela === 'grupo') num = ABA_GRUPO[typeof Grupos !== 'undefined' ? Grupos.abaAtual() : ''] || 48;
       else if (tela === 'v-gastos') num = typeof Relatorio !== 'undefined' && Relatorio.abaAtual() === 'grafico' ? 44 : 43;
-      else if (tela === 'ver') num = ({ lanc: 57, reg: 58, gdesp: 59 })[(App().dadosTela() || {}).tipo] || 57; // V10
+      else if (tela === 'ver') num = ({ lanc: 57, reg: 58, gdesp: 59, fotosVeiculo: 78 })[(App().dadosTela() || {}).tipo] || 57; // V10 (v17: fotos do veículo)
       else if (tela === 'radar') num = document.querySelector('#rdr-abas [data-rd-aba="combustivel"].ativa') ? 67 : 66; // V16
       else if (tela === 'v-pneus' && $('rp-a-salvar')) num = 77; // V16
       else num = TELAS_SIMPLES[tela] || 0;

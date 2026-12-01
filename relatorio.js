@@ -20,13 +20,18 @@ const Relatorio = (() => {
   // ------------------------------------------------------------------
   //  Formatação
   // ------------------------------------------------------------------
-  function num(n, casas) { return Number(n).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas }); }
+  const NUM_FMT = {}; // formatadores guardados (v17)
+  function numFmt(casas) {
+    const k = casas == null ? 'n' : casas;
+    return NUM_FMT[k] || (NUM_FMT[k] = casas == null ? new Intl.NumberFormat('pt-BR')
+      : new Intl.NumberFormat('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas }));
+  }
+  function num(n, casas) { return numFmt(casas).format(Number(n)); }
   function brl(v) { return 'R$ ' + num(Math.round((Number(v) || 0) * 100) / 100, 2); }
-  function km(n) { return Math.round(n).toLocaleString('pt-BR') + ' km'; }
+  function km(n) { return numFmt().format(Math.round(n)) + ' km'; }
   /** aaaa-mm-dd -> dd/mm/aa */
   function dataAA(iso) { const p = String(iso || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0].slice(2)}` : ''; }
   /** aaaa-mm-dd -> dd/mm */
-  function dataDM(iso) { const p = String(iso || '').split('-'); return p.length === 3 ? `${p[2]}/${p[1]}` : ''; }
   function mesLongo(chave) { const [a, m] = String(chave).split('-'); return `${MESES[Number(m) - 1]} de ${a}`; }
   function plural(n, um, varios) { return n === 1 ? um : varios.replace('#', n); }
   function diasEntre(de, ate) {

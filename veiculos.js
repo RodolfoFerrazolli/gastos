@@ -72,10 +72,14 @@ const Veiculos = (() => {
     const [a, m] = String(chave).split('-');
     return MESES[Number(m) - 1] ? `${MESES[Number(m) - 1]} de ${a}` : '';
   }
-  function fmtNum(n, casas) {
-    return Number(n).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
+  const NUM_FMT = {}; // formatadores guardados (v17)
+  function numFmt(casas) {
+    const k = casas == null ? 'n' : casas;
+    return NUM_FMT[k] || (NUM_FMT[k] = casas == null ? new Intl.NumberFormat('pt-BR')
+      : new Intl.NumberFormat('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas }));
   }
-  function fmtKm(n) { return Number(n).toLocaleString('pt-BR') + ' km'; }
+  function fmtNum(n, casas) { return numFmt(casas).format(Number(n)); }
+  function fmtKm(n) { return numFmt().format(Number(n)) + ' km'; }
   function brl3(v) { return 'R$\u00a0' + fmtNum(v, 3); } // valor do litro, com 3 casas
   function unidade(comb) { return comb === 'GNV' ? 'm³' : 'L'; }
   function nomeVeiculo(v) { return `${v.modelo} · ${v.placa}`; }
@@ -173,10 +177,8 @@ const Veiculos = (() => {
     if (!lista.some(m => /boleto/i.test(m))) lista.push('Boleto');
     return lista;
   }
-  function toastSalvo(msg) {
-    if (Sync.conexao() === 'wifi') toast(msg + '.');
-    else toast(msg + ' no celular. Para enviar, toque nas setas vermelhas da tela inicial.', 5000);
-  }
+  /** v17: o envio fica em segundo plano (no Wi-Fi, sozinho): sem "salvo no celular… toque nas setas". */
+  function toastSalvo(msg) { toast(msg + '.'); }
 
   // ---- valores digitados como numa calculadora: 6 -> 0,006 -> 0,061 -> 0,619 -> 6,199 ----
   const MAX_DIGITOS = { 2: 9, 3: 6 }; // até R$ 9.999.999,99 e R$ 999,999 o litro
@@ -243,7 +245,7 @@ const Veiculos = (() => {
     const d = input ? input.value.replace(/\D/g, '') : '';
     return d ? Number(d) : null;
   }
-  function textoKm(n) { return n == null || n === '' ? '' : Number(n).toLocaleString('pt-BR'); }
+  function textoKm(n) { return n == null || n === '' ? '' : numFmt().format(Number(n)); }
 
   // ------------------------------------------------------------------
   //  Dados guardados no celular
@@ -346,13 +348,15 @@ const Veiculos = (() => {
       VR.alterado = false;
       VR.fotosNovas = [];
       VR.audiosNovos = [];
+      Rascunho.apagar(); // v17: descartou (ou não mudou nada): o rascunho sai
       return true;
     }
     if (tela === 'veiculo-form' && (VF.alterado || VF.fotosNovas.length)) {
       const ok = await App().confirmar('Descartar as alterações do veículo?', 'Descartar', 'Continuar editando');
-      if (ok) { VF.alterado = false; VF.fotosNovas = []; VF.removerIds = []; }
+      if (ok) { VF.alterado = false; VF.fotosNovas = []; VF.removerIds = []; Rascunho.apagar(); }
       return ok;
     }
+    if (tela === 'veiculo-form') Rascunho.apagar(); // v17: não mudou nada
     return true;
   }
 
@@ -403,7 +407,7 @@ const Veiculos = (() => {
       return `<div class="cartao" data-veiculo="${esc(v.id)}" role="button">` +
         `<div class="corpo"><div class="desc">${iconeVeiculo(v)} ${esc(v.modelo)}</div><div class="meta">${meta.join(' · ')}</div></div>` +
         `<div class="direita"><span class="valor">${brl(Math.round((totais[v.id] || 0) * 100) / 100)}</span>` +
-        `${v.sync === 'pendente' ? '<span class="selo fila">Na fila</span>' : ''}</div></div>`;
+        '</div></div>'; // v17: sem a etiqueta "Na fila"
     }).join('');
     $('vc-lista').innerHTML = html;
     return true;
@@ -469,7 +473,9 @@ const Veiculos = (() => {
     VF.existentes = v ? (await Banco.porIndice('arquivos', 'lancamentoId', v.id)).filter(a => a.tipo === 'foto' && !a.remover) : [];
     VF.fotosNovas = [];
     VF.removerIds = [];
+    VF.rascId = id || novoId(); // v17: o rascunho do cadastro
     renderFotosVeiculo();
+    Rascunho.comecar(rascunhoVeiculo()); // v17: o que for preenchido fica guardado sozinho
     // veículo de antes da V5, sem a cor: o campo já aparece marcado
     $('vf-erro').textContent = v && !v.cor ? 'Falta a cor do veículo.' : '';
     $('vf-cor').classList.toggle('falta', !!(v && !v.cor));
@@ -508,31 +514,31 @@ const Veiculos = (() => {
     const agora = Date.now();
     let v = VF.id ? await Banco.obter('veiculos', VF.id) : null;
     if (VF.id && (!v || v.excluirPendente)) { toast('Este veículo não existe mais.'); VF.alterado = false; App().voltar(); return; }
-    if (!v) v = { id: novoId(), criadoEm: agora, versaoBase: 0 };
+    if (!v) v = { id: VF.rascId || novoId(), criadoEm: agora, versaoBase: 0 }; // v17: o id é o do rascunho
     Object.assign(v, { montadora, modelo, ano, placa, cor, observacao, tanque: tanque || null, tipo: VF.tipo === 'moto' ? 'moto' : 'carro', alteradoEm: agora, sync: 'pendente' });
     const botao = $('vf-salvar');
     botao.disabled = true;
     try {
-      await Banco.gravar('veiculos', v);
+      // v17: o veículo e as fotos vão juntos, numa gravação só (ou tudo, ou nada), gravada de verdade no celular
+      const ops = [['veiculos', v]];
       // V10: fotos do veículo (o "lancamentoId" do arquivo é o ID do veículo)
       const agoraF = Date.now();
-      for (let i = 0; i < VF.fotosNovas.length; i++) {
-        const f = VF.fotosNovas[i];
-        await Banco.gravar('arquivos', { id: f.id, lancamentoId: v.id, tipo: 'foto', mime: 'image/jpeg', blob: f.blob, tamanho: f.blob.size, criadoEm: agoraF + i, enviado: false });
-      }
+      VF.fotosNovas.forEach((f, i) => ops.push(['arquivos', { id: f.id, lancamentoId: v.id, tipo: 'foto', mime: 'image/jpeg', blob: f.blob, tamanho: f.blob.size, criadoEm: agoraF + i, enviado: false }]));
       for (const id of VF.removerIds) {
         const a = await Banco.obter('arquivos', id);
         if (!a) continue;
-        if (a.enviado) { a.remover = true; await Banco.gravar('arquivos', a); } else await Banco.apagar('arquivos', id);
+        if (a.enviado) { a.remover = true; ops.push(['arquivos', a]); } else ops.push(['apagar', 'arquivos', id]);
       }
+      await Banco.gravarJunto(ops);
       VF.fotosNovas = [];
       VF.removerIds = [];
     } catch (e) {
-      toast('Não foi possível salvar no aparelho: ' + e.message, 5000);
+      App().erroAoGravar(e);
       return;
     } finally {
       botao.disabled = false;
     }
+    Rascunho.apagar(); // v17
     toastSalvo(VF.id ? 'Veículo salvo' : 'Veículo cadastrado');
     VF.alterado = false;
     App().voltar();
@@ -620,6 +626,7 @@ const Veiculos = (() => {
     App().listasVisor['vf-fotos'] = existentes.map(a => ({ chave: 'e:' + a.id, blob: a.blob || null, arquivoId: a.id }))
       .concat(VF.fotosNovas.map(f => ({ chave: 'n:' + f.id, blob: f.blob, arquivoId: '' })));
     $('vf-fotos').innerHTML = html.join('') || '<small class="dica">Nenhuma foto.</small>';
+    Rascunho.mudou(); // v17
   }
 
   function contarLetrasObs() {
@@ -853,13 +860,13 @@ const Veiculos = (() => {
       selos.push(`<span class="selo revisar">Revisar${falta ? ' · falta ' + falta : ''}</span>`);
     }
     if (r.status === 'confirmado' && r.autoIA) selos.push('<span class="selo ia" title="Lido pela IA, sem faltar nada">✨ IA</span>'); // V11
-    if (r.sync === 'pendente' || arqs.some(a => !a.enviado && a.blob)) selos.push('<span class="selo fila">Na fila</span>');
+    // v17: sem a etiqueta "Na fila" (o envio fica em segundo plano)
     if (CONFERIR.has(r.id)) selos.push('<span class="selo conferir">🔍 Conferir</span>'); // V12: a bomba pode ter marcado mais
     const valor = r.tipo === 'galeria' ? `📷${nFotos > 1 ? ' ' + nFotos : ''}` : brl(r.valor);
     let mini = '';
     if (comMiniatura) {
       const primeira = fotos.filter(a => a.blob).sort((a, b) => (a.criadoEm || 0) - (b.criadoEm || 0))[0];
-      mini = `<div class="miniatura">${primeira ? `<img src="${App().urlDe(primeira.blob)}" alt="">` : '📷'}</div>`;
+      mini = `<div class="miniatura">${primeira ? `<img src="${App().urlDe(primeira.blob)}" alt="" loading="lazy" decoding="async">` : '📷'}</div>`;
     }
     return `<div class="cartao${comMiniatura ? ' com-miniatura' : ''}" data-registro="${esc(r.id)}" role="button">${mini}` +
       `<div class="corpo"><div class="desc"><span class="icone-tipo" aria-hidden="true">${t.icone}</span> ${esc(titulo)}</div><div class="meta">${metaHtml}</div></div>` +
@@ -1188,11 +1195,9 @@ const Veiculos = (() => {
             : `<small>Com acesso${c.criadoEm ? ' desde ' + dataCurta(App().chaveDia(c.criadoEm)) : ''}</small>`) +
           `</div><button class="botao pequeno perigo" type="button" data-remover-comp="${esc(c.id)}">Remover</button></div>`).join('')
       : '<p class="dica">Ainda não está compartilhado com ninguém.</p>';
-    const naoEnviado = !v.versaoBase;
-    $('vs-aviso').innerHTML = naoEnviado
-      ? '<div class="alerta-caixa laranja">Este veículo ainda não foi enviado ao servidor. Sincronize (setas da tela inicial) antes de compartilhar.</div>'
-      : '';
-    $('vs-compartilhar').disabled = naoEnviado;
+    // v17: sem o aviso laranja do veículo ainda não enviado: ao compartilhar, ele vai na hora
+    $('vs-aviso').innerHTML = '';
+    $('vs-compartilhar').disabled = false;
     $('vs-erro').textContent = '';
     return true;
   }
@@ -1219,6 +1224,10 @@ const Veiculos = (() => {
     botao.textContent = 'Compartilhando…';
     let r;
     try {
+      // v17: veículo que ainda não foi para o servidor vai agora (até pelos dados móveis)
+      if (!v.versaoBase) {
+        if (!(await Sync.enviarVeiculo(veiculoId))) { erro('Não foi possível enviar o veículo agora. Tente de novo daqui a pouco.'); return; }
+      }
       r = await Api.chamar('compartilharVeiculo', { veiculoId, nome, email }, { tempoMs: 30000 });
     } catch (e) {
       erro(App().mensagemErroGeral(e));
@@ -1299,10 +1308,42 @@ const Veiculos = (() => {
     $('vl-totais').innerHTML = tipo === 'galeria' ? '' : `<div><small>Total</small> <b>${brl(totalDe(regs))}</b></div>`;
     const autorDe = await autores(v, todos);
     marcarConferir(todos, v); // V12
-    $('vl-lista').innerHTML = regs.length
+    // v17: na Galeria, as fotos tiradas no cadastro do veículo aparecem primeiro, num cartão só
+    const fotosV = tipo === 'galeria' ? await fotosDoCadastro(v.id) : [];
+    $('vl-lista').innerHTML = (fotosV.length ? cartaoFotosVeiculo(fotosV, v.id) : '') + (regs.length
       ? regs.map(r => cartaoGasto(r, arqs[r.id] || [], km.get(r.id), tipo === 'galeria', autorDe(r))).join('')
-      : `<div class="vazio">${esc(t.vazio || 'Nada lançado ainda.')}</div>`;
+      : `<div class="vazio">${esc(t.vazio || 'Nada lançado ainda.')}</div>`);
     return true;
+  }
+
+  /** v17: as fotos tiradas no cadastro do veículo (ficam guardadas no próprio veículo). */
+  async function fotosDoCadastro(veiculoId) {
+    return (await Banco.porIndice('arquivos', 'lancamentoId', veiculoId))
+      .filter(a => a.tipo === 'foto' && !a.remover)
+      .sort((a, b) => (a.criadoEm || 0) - (b.criadoEm || 0));
+  }
+  function cartaoFotosVeiculo(fotos, veiculoId) {
+    const primeira = fotos.find(a => a.blob);
+    const mini = `<div class="miniatura">${primeira ? `<img src="${App().urlDe(primeira.blob)}" alt="" loading="lazy" decoding="async">` : '📷'}</div>`;
+    return `<div class="cartao com-miniatura cartao-cadastro" role="button" data-fotos-veiculo="${esc(veiculoId)}">${mini}` +
+      '<div class="corpo"><div class="desc"><span class="icone-tipo" aria-hidden="true">🚗</span> Fotos do veículo</div>' +
+      `<div class="meta">${App().plural(fotos.length, '1 foto', '# fotos')} · tiradas no cadastro</div></div>` +
+      `<div class="direita"><span class="valor">📷 ${fotos.length}</span><span class="selo cadastro">Cadastro</span></div></div>` +
+      '<div class="galeria-sep">Galeria</div>';
+  }
+  /** v17: tela de ver as fotos do cadastro (o lápis abre o Editar veículo, onde dá para colocar ou tirar fotos). */
+  async function htmlFotosVeiculo(veiculoId) {
+    const v = await veiculoAtivo(veiculoId);
+    if (!v) return null;
+    const fotos = await fotosDoCadastro(veiculoId);
+    if (!fotos.length) return null;
+    const dono = ehMeu(v);
+    const corpo = '<div class="ver-cab"><div><div class="t">🚗 Fotos do cadastro</div>' +
+      `<div class="s">${App().plural(fotos.length, '1 foto', '# fotos')} · tiradas ao cadastrar o veículo</div></div></div>` +
+      `<div class="ver-secao">Fotos</div><div class="ver-fotos grande" id="ver-fotos">${App().fotosVerHtml(fotos, 'ver-fotos')}</div>` +
+      (dono ? '<div class="ver-rodape">Para colocar ou tirar fotos daqui, toque no lápis ✏️ (abre o Editar veículo).</div>'
+        : App().rodapeVer(false, 'Só o dono do veículo pode mudar estas fotos.'));
+    return { titulo: 'Fotos do veículo', sub: nomeVeiculo(v), corpo, podeEditar: dono, editar: () => ir('veiculo-form', { veiculoId }) };
   }
 
   // ------------------------------------------------------------------
@@ -1376,8 +1417,112 @@ const Veiculos = (() => {
     if (r.tipo === 'abastecimento') prepararTres();
     montarFormRegistro();
     await preencherFormRegistro();
-    if (modo === 'novo' && TEM_LOCAL.has(r.tipo)) capturarLocal(VR.token, false);
+    if (!VR.somenteLeitura) Rascunho.comecar(rascunhoRegistro()); // v17: o que for preenchido fica guardado sozinho
+    if (modo === 'novo' && TEM_LOCAL.has(r.tipo) && !dados.restaurar) capturarLocal(VR.token, false);
     return true;
+  }
+
+  // ------------------------------------------------------------------
+  //  v17: rascunho do gasto do veículo e do cadastro do veículo
+  // ------------------------------------------------------------------
+  function rascunhoRegistro() {
+    const meu = VR;
+    const id = 'reg:' + VR.r.id;
+    return {
+      id, tela: 'v-registro',
+      estado: () => {
+        if (VR !== meu || !VR || VR.somenteLeitura) return null;
+        const gravando = Gravador.gravando();
+        if (!(VR.alterado || VR.fotosNovas.length || VR.audiosNovos.length || gravando)) return null;
+        const r = JSON.parse(JSON.stringify(VR.r));
+        if ($('vr-conteudo').querySelector('#vr-data')) lerCamposDoForm(r);
+        const arquivos = VR.fotosNovas.map(f => ({ id: f.id, tipo: 'foto', blob: f.blob, qr: f.qr || '' }))
+          .concat(VR.audiosNovos.map(a => ({ id: a.id, tipo: 'audio', blob: a.blob, mime: a.mime, duracao: a.duracao })));
+        if (gravando && VR.gravandoId) {
+          const p = Gravador.parcial();
+          if (p) arquivos.push({ id: VR.gravandoId, tipo: 'audio', blob: p.blob, mime: p.blob.type || 'audio/webm', duracao: p.duracao });
+        }
+        const t = TIPOS[r.tipo];
+        const nFotos = VR.arquivos.filter(a => a.tipo === 'foto' && !VR.removerIds.includes(a.id)).length + VR.fotosNovas.length;
+        const nAudios = arquivos.filter(a => a.tipo === 'audio').length;
+        const detalhe = [VR.veiculo.modelo, nFotos ? App().plural(nFotos, '1 foto', '# fotos') : '', nAudios ? App().plural(nAudios, '1 áudio', '# áudios') : '',
+          r.hodometro != null ? fmtKm(r.hodometro) : '', r.valor > 0 ? brl(r.valor) : ''].filter(Boolean).join(' · ');
+        return {
+          tipo: 'reg', titulo: VR.modo === 'novo' ? `${t.nome === 'Galeria' ? 'Item da galeria' : t.nome} não ${/a$/.test(t.nome) ? 'salva' : 'salvo'}` : 'Alteração não salva',
+          icone: t.icone, detalhe, alvo: { loja: 'registros', id: r.id },
+          dados: {
+            tela: VR.modo === 'novo' ? { veiculoId: r.veiculoId, tipo: r.tipo } : { registroId: r.id },
+            modo: VR.modo, r, removerIds: VR.removerIds.slice(), auto: Array.from(VR.auto), ia: Array.from(VR.ia), calc: Object.assign({}, VR.calc),
+            gps: VR.gps || null, localPendente: !!VR.localPendente, localCoordenadas: VR.localCoordenadas || '',
+            marcadoNoMapa: !!VR.marcadoNoMapa, enderecoMapa: VR.enderecoMapa || '', totalAuto: !!VR.totalAuto
+          },
+          arquivos
+        };
+      }
+    };
+  }
+  function rascunhoVeiculo() {
+    const id = 'veic:' + VF.rascId;
+    return {
+      id, tela: 'veiculo-form',
+      estado: () => {
+        if ('veic:' + VF.rascId !== id || !(VF.alterado || VF.fotosNovas.length)) return null;
+        const campos = {};
+        ['vf-montadora', 'vf-modelo', 'vf-ano', 'vf-placa', 'vf-cor', 'vf-obs', 'vf-tanque'].forEach((c) => { campos[c] = $(c).value; });
+        const nFotos = VF.existentes.filter(a => !VF.removerIds.includes(a.id)).length + VF.fotosNovas.length;
+        const detalhe = [[campos['vf-modelo'].trim(), campos['vf-placa'].trim()].filter(Boolean).join(' '), nFotos ? App().plural(nFotos, '1 foto', '# fotos') : '']
+          .filter(Boolean).join(' · ');
+        return {
+          tipo: 'veiculo', titulo: VF.id ? 'Alteração do veículo não salva' : 'Veículo não salvo', icone: VF.tipo === 'moto' ? '🏍️' : '🚗', detalhe,
+          alvo: { loja: 'veiculos', id: VF.id || VF.rascId },
+          dados: { veiculoId: VF.id || null, rascId: VF.rascId, campos, tipo: VF.tipo, removerIds: VF.removerIds.slice() },
+          arquivos: VF.fotosNovas.map(f => ({ id: f.id, tipo: 'foto', blob: f.blob }))
+        };
+      }
+    };
+  }
+  /** Continuar um rascunho de veículo (cartão da tela inicial). */
+  async function restaurarRascunho(rs) {
+    const d = rs.dados || {};
+    if (rs.tipo === 'veiculo') {
+      if (!(await preparar('veiculo-form', { veiculoId: d.veiculoId }))) { toast('Este veículo não existe mais.'); return; }
+      App().mostrarTela('veiculo-form', { dados: { veiculoId: d.veiculoId } });
+      VF.rascId = d.rascId || VF.rascId;
+      Object.keys(d.campos || {}).forEach((c) => { if ($(c)) $(c).value = d.campos[c]; });
+      marcarTipo(d.tipo);
+      contarLetrasObs();
+      VF.removerIds = d.removerIds || [];
+      VF.fotosNovas = rs.arquivos.filter(a => a.tipo === 'foto').map(a => ({ id: a.id, blob: a.blob }));
+      VF.alterado = true;
+      renderFotosVeiculo();
+      Rascunho.comecar(rascunhoVeiculo());
+      Rascunho.faixaRecuperado($('tela-veiculo-form').querySelector('.conteudo'));
+      return;
+    }
+    // gasto do veículo: a tela abre do jeito de sempre e recebe o que estava preenchido
+    const tela = Object.assign({}, d.tela, { restaurar: true });
+    if (!(await preparar('v-registro', tela))) { toast('Este veículo não existe mais.'); return; }
+    App().mostrarTela('v-registro', { dados: d.tela });
+    Object.assign(VR.r, d.r);
+    VR.removerIds = d.removerIds || [];
+    VR.auto = new Set(d.auto || []);
+    VR.ia = new Set(d.ia || []);
+    VR.calc = Object.assign(VR.calc, d.calc || {});
+    VR.totalAuto = !!d.totalAuto;
+    VR.fotosNovas = rs.arquivos.filter(a => a.tipo === 'foto').map(a => ({ id: a.id, blob: a.blob, qr: a.qr || '' }));
+    VR.audiosNovos = rs.arquivos.filter(a => a.tipo === 'audio').map(a => ({ id: a.id, blob: a.blob, duracao: a.duracao || 1, mime: a.mime || a.blob.type || 'audio/webm' }));
+    if (VR.audiosNovos.length) VR.r.lerVoz = true;
+    montarFormRegistro();
+    await preencherFormRegistro();
+    VR.gps = d.gps || null;
+    VR.localPendente = !!d.localPendente;
+    VR.localCoordenadas = d.localCoordenadas || '';
+    VR.marcadoNoMapa = !!d.marcadoNoMapa;
+    VR.enderecoMapa = d.enderecoMapa || '';
+    VR.alterado = true;
+    if (VR.r.tipo === 'abastecimento') { renderAudios(); renderIA(); }
+    Rascunho.comecar(rascunhoRegistro());
+    Rascunho.faixaRecuperado($('vr-conteudo'));
   }
 
   function campoValorHtml(id, rotulo, casas = 2, exemplo) {
@@ -1395,8 +1540,6 @@ const Veiculos = (() => {
     '<button type="button" class="link-pequeno" id="vr-gps">📍 Usar minha localização</button></div>' +
     '<div class="campo-com-x"><input id="vr-local" autocomplete="off" autocapitalize="sentences" placeholder="Endereço ou nome do lugar">' +
     '<button type="button" class="limpar-campo oculto" id="vr-local-limpar" aria-label="Apagar o local" title="Apagar o local">×</button></div>';
-  // V12: os lugares (postos e oficinas que a pessoa já usou) e a caixa do lugar marcado
-  const HTML_LUGARES = '<div id="vr-lugares"></div><div id="vr-caixa-local"></div>';
   // V14: posto (abastecimento) e oficina (manutenção): um campo de tocar, no fim do formulário, antes do Salvar.
   // O valor continua no campo "vr-local" (escondido); tocar abre a folha com os lugares da pessoa e "Cadastrar novo".
   const htmlCampoLugar = (rotulo) => `<label for="vr-campo-lugar">${rotulo}</label><input type="hidden" id="vr-local">` +
@@ -2092,6 +2235,7 @@ const Veiculos = (() => {
     App().listasVisor['vr-fotos'] = lista;
     el.innerHTML = lista.map(x => App().miniatura(x.blob, x.chave)).join('') || '<small class="dica">Nenhuma foto ainda.</small>';
     if ($('vr-bloco-fotos')) $('vr-bloco-fotos').classList.toggle('oculto', !lista.length);
+    Rascunho.mudou(); // v17
     return lista.length;
   }
   async function removerFoto(chave) {
@@ -2161,6 +2305,7 @@ const Veiculos = (() => {
   function renderAudios() {
     const el = $('vr-audios');
     if (!el || !VR) return;
+    Rascunho.mudou(); // v17
     const lista = audiosAtuais();
     if (!lista.length) { el.innerHTML = ''; return; }
     el.innerHTML = '<label>' + (lista.length > 1 ? `Áudios (${lista.length})` : 'Áudio') + '</label><div class="lista-audios">' +
@@ -2203,7 +2348,9 @@ const Veiculos = (() => {
     if (b) b.classList.add('gravando');
     const tique = () => { const x = $('vr-voz'); if (x && Gravador.gravando()) x.textContent = `⏹ Parar (${App().fmtDuracao(Gravador.segundos())})`; };
     tique();
-    VR.relogio = setInterval(tique, 500);
+    VR.gravandoId = novoId(); // v17: o áudio que está sendo gravado vai para o rascunho a cada 5 s
+    let n = 0;
+    VR.relogio = setInterval(() => { tique(); if (++n % 10 === 0) Rascunho.mudou(0); }, 500);
     if ($('vr-foto')) $('vr-foto').disabled = true;
   }
 
@@ -2217,14 +2364,15 @@ const Veiculos = (() => {
     if ($('vr-foto')) $('vr-foto').disabled = false;
     if (!res) { toast('Nada foi gravado. Toque em “Gravar áudio” para tentar de novo.'); return; }
     // cada áudio novo fica guardado junto com os anteriores (V6)
-    VR.audiosNovos.push({ id: novoId(), blob: res.blob, duracao: res.duracao, mime: res.blob.type || 'audio/webm' });
+    VR.audiosNovos.push({ id: VR.gravandoId || novoId(), blob: res.blob, duracao: res.duracao, mime: res.blob.type || 'audio/webm' });
+    VR.gravandoId = null;
     VR.alterado = true;
     VR.r.lerVoz = true;
     VR.leituraAgora = null;
     VR.msgLeitura = null;
     atualizarBotaoVoz();
     renderAudios();
-    if (lerJa && Sync.conexao() === 'wifi') lerAgora();
+    if (lerJa && Sync.automatico()) lerAgora();
     else renderIA();
   }
 
@@ -2260,7 +2408,7 @@ const Veiculos = (() => {
     VR.leituraAgora = null;
     VR.msgLeitura = null;
     await renderFotos();
-    if (Sync.conexao() === 'wifi') lerAgora();
+    if (Sync.automatico()) lerAgora();
     else renderIA();
   }
 
@@ -2412,13 +2560,11 @@ const Veiculos = (() => {
     if (VR.lendo) {
       partes.push('<b>⏳ Lendo os áudios e as fotos…</b> A IA vai preencher só os campos que estão vazios.');
     } else if (pendente) {
-      classe = 'laranja';
-      const { oque, lido, vai, foi } = oQueFaltaLer();
+      // v17: caixa neutra (o envio e a leitura ficam em segundo plano: no Wi-Fi, sozinhos)
+      const { oque } = oQueFaltaLer();
       const con = Sync.conexao();
-      if (VR.msgLeitura) partes.push(VR.msgLeitura.texto);
-      else if (con === 'offline') partes.push(`<b>Sem internet:</b> ${oque} ${vai} ser ${lido} quando o celular estiver conectado. Você pode salvar assim mesmo.`);
-      else if (con === 'wifi') partes.push(`<b>${maiuscula(oque)} ainda não ${foi} ${lido}.</b>`);
-      else partes.push(`<b>Sem Wi-Fi:</b> ${oque} ${vai} ser ${lido} quando você tocar nas setas da tela inicial (no Wi-Fi é automático). Você pode salvar assim mesmo.`);
+      if (VR.msgLeitura) { partes.push(VR.msgLeitura.texto); classe = VR.msgLeitura.classe || ''; }
+      else partes.push(`${/foto/.test(oque) || !/áudio/.test(oque) ? '📷' : '🎤'} A IA lê ${oque} sozinha e preenche os campos vazios. Pode salvar assim mesmo.`);
       if (con !== 'offline') {
         partes.push(`<div><button class="botao pequeno" type="button" id="vr-ler-agora">${VR.msgLeitura ? 'Tentar de novo' : con === 'wifi' ? 'Ler agora' : 'Ler agora pelos dados móveis'}</button></div>`);
       }
@@ -2557,38 +2703,33 @@ const Veiculos = (() => {
           if (salvo[k] !== undefined) r[k] = salvo[k];
         });
       }
-      await Banco.gravar('registros', r);
+      // v17: o gasto, as fotos e os áudios vão juntos, numa gravação só (ou tudo, ou nada), gravada de verdade no celular
+      const ops = [['registros', r]];
       const agora = Date.now();
-      for (let i = 0; i < VR.fotosNovas.length; i++) {
-        const f = VR.fotosNovas[i];
-        await Banco.gravar('arquivos', {
-          id: f.id, lancamentoId: r.id, tipo: 'foto', mime: 'image/jpeg', blob: f.blob,
-          tamanho: f.blob.size, criadoEm: agora + i, enviado: false, qr: f.qr || ''
-        });
-      }
+      VR.fotosNovas.forEach((f, i) => ops.push(['arquivos', {
+        id: f.id, lancamentoId: r.id, tipo: 'foto', mime: 'image/jpeg', blob: f.blob,
+        tamanho: f.blob.size, criadoEm: agora + i, enviado: false, qr: f.qr || ''
+      }]));
       // todos os áudios novos ficam guardados, na ordem em que foram gravados (V6)
-      for (let i = 0; i < VR.audiosNovos.length; i++) {
-        const a = VR.audiosNovos[i];
-        await Banco.gravar('arquivos', {
-          id: a.id, lancamentoId: r.id, tipo: 'audio', mime: a.mime, blob: a.blob,
-          tamanho: a.blob.size, duracao: a.duracao, criadoEm: agora + i, enviado: false
-        });
-      }
+      VR.audiosNovos.forEach((a, i) => ops.push(['arquivos', {
+        id: a.id, lancamentoId: r.id, tipo: 'audio', mime: a.mime, blob: a.blob,
+        tamanho: a.blob.size, duracao: a.duracao, criadoEm: agora + i, enviado: false
+      }]));
       for (const id of VR.removerIds) {
         const a = await Banco.obter('arquivos', id);
         if (!a) continue;
-        if (a.enviado) { a.remover = true; await Banco.gravar('arquivos', a); } else await Banco.apagar('arquivos', id);
+        if (a.enviado) { a.remover = true; ops.push(['arquivos', a]); } else ops.push(['apagar', 'arquivos', id]);
       }
+      await Banco.gravarJunto(ops);
     } catch (e) {
-      toast('Não foi possível salvar no aparelho: ' + e.message, 5000);
+      App().erroAoGravar(e);
       return;
     } finally {
       if (document.body.contains(botao)) botao.disabled = false;
     }
+    Rascunho.apagar(); // v17
     if (pendente) {
-      const { oque } = oQueFaltaLer();
-      toast(Sync.conexao() === 'wifi' ? `${t.salvo}. A IA vai ler ${oque} agora.`
-        : `${t.salvo} no celular. A IA lê ${oque} quando você tocar nas setas da tela inicial (no Wi-Fi é automático).`, 5000);
+      toast(`${t.salvo}. A IA preenche o resto sozinha.`, 4000); // v17: o envio e a leitura ficam em segundo plano
     } else {
       toastSalvo(VR.modo === 'revisar' ? `${t.nome} confirmado` : t.salvo);
     }
@@ -3059,6 +3200,8 @@ const Veiculos = (() => {
       }
       const aviso = e.target.closest('[data-aviso]');
       if (aviso) { explicarAviso(aviso.dataset.aviso, aviso.dataset.id); return; } // o ⚠️ explica, não abre o gasto
+      const fv = e.target.closest('[data-fotos-veiculo]'); // v17
+      if (fv) { App().abrirVer({ tipo: 'fotosVeiculo', id: fv.dataset.fotosVeiculo }); return; }
       const c = e.target.closest('[data-registro]');
       if (c) abrirRegistro(c.dataset.registro);
     };
@@ -3127,6 +3270,10 @@ const Veiculos = (() => {
     $('vr-conteudo').addEventListener('change', aoEditarRegistro);
     $('vr-conteudo').addEventListener('click', aoClicarRegistro);
     $('vr-conteudo').addEventListener('focusout', aoSairDoCampo);
+    // v17: cada mudança nos formulários é guardada sozinha (rascunho.js)
+    ['tela-v-registro', 'tela-veiculo-form'].forEach((t) => {
+      ['input', 'change', 'click', 'focusout'].forEach(ev => $(t).addEventListener(ev, () => Rascunho.mudou(), true));
+    });
     // compartilhar (V5)
     $('vs-compartilhar').onclick = () => compartilhar();
     ['vs-nome', 'vs-email'].forEach((id) => {
@@ -3156,6 +3303,8 @@ const Veiculos = (() => {
     paraSegurar, // V13
     marcarLocalDoRegistro, // V12
     htmlVer, // V10: tela de ver (app.js)
+    htmlFotosVeiculo, // v17: fotos tiradas no cadastro (Galeria)
+    restaurarRascunho, // v17: continuar o que não foi salvo
     // usados nos testes
     _textoMascara: textoMascara, _normalizarPlaca: normalizarPlaca, _analisarKm: analisarKm,
     _difValores: difValores, _lerDataDigitada: lerDataDigitada, _normalizarCor: normalizarCor

@@ -30,13 +30,28 @@ const Banco = (() => {
         }
       };
       req.onsuccess = () => {
-        conexao = req.result;
-        conexao.onversionchange = () => { conexao.close(); conexao = null; };
-        ok(conexao);
+        const db = req.result;
+        conexao = db;
+        db.onversionchange = () => { db.close(); if (conexao === db) conexao = null; };
+        // v17: o Android/Chrome pode fechar a conexão (app muito tempo em segundo plano, pouco espaço).
+        // Sem isto, toda leitura dava erro até reabrir o app.
+        db.onclose = () => { if (conexao === db) conexao = null; };
+        ok(db);
       };
       req.onerror = () => falha(req.error);
       req.onblocked = () => falha(new Error('O banco local está em uso por outra aba. Feche as outras abas do app.'));
     });
+  }
+
+  /** v17: roda com a conexão; se ela estava fechando ("InvalidStateError"), abre de novo e tenta mais uma vez. */
+  async function comConexao(fn) {
+    try {
+      return await fn(await abrir());
+    } catch (e) {
+      if (!e || e.name !== 'InvalidStateError' || desativado) throw e;
+      conexao = null;
+      return fn(await abrir());
+    }
   }
 
   function pedido(r) {
@@ -50,32 +65,48 @@ const Banco = (() => {
   // (algo que ainda estava em andamento não recria o banco nem dá erro)
   async function obter(store, chave) {
     if (desativado) return undefined;
-    const db = await abrir();
-    return pedido(db.transaction(store).objectStore(store).get(chave));
+    return comConexao(db => pedido(db.transaction(store).objectStore(store).get(chave)));
   }
 
   async function todos(store) {
     if (desativado) return [];
-    const db = await abrir();
-    return pedido(db.transaction(store).objectStore(store).getAll());
+    return comConexao(db => pedido(db.transaction(store).objectStore(store).getAll()));
   }
 
   async function porIndice(store, indice, valor) {
     if (desativado) return [];
-    const db = await abrir();
-    return pedido(db.transaction(store).objectStore(store).index(indice).getAll(valor));
+    return comConexao(db => pedido(db.transaction(store).objectStore(store).index(indice).getAll(valor)));
   }
 
   async function escrever(store, fn) {
     if (desativado) return;
-    const db = await abrir();
-    return new Promise((ok, falha) => {
+    return comConexao(db => new Promise((ok, falha) => {
       const t = db.transaction(store, 'readwrite');
       fn(t.objectStore(store));
       t.oncomplete = () => ok();
       t.onerror = () => falha(t.error);
       t.onabort = () => falha(t.error || new Error('Gravação cancelada'));
-    });
+    }));
+  }
+
+  /**
+   * v17: grava várias coisas DE UMA VEZ (tudo ou nada: o lançamento nunca fica sem as fotos) e só responde depois
+   * de estar gravado de verdade no armazenamento do celular ("strict": vale até se a bateria acabar logo depois).
+   * operacoes: [['lancamentos', obj], ['arquivos', obj], ['apagar', 'arquivos', id], ...]
+   */
+  async function gravarJunto(operacoes) {
+    if (desativado || !operacoes.length) return;
+    const stores = [...new Set(operacoes.map(o => (o[0] === 'apagar' ? o[1] : o[0])))];
+    return comConexao(db => new Promise((ok, falha) => {
+      const t = db.transaction(stores, 'readwrite', { durability: 'strict' });
+      for (const o of operacoes) {
+        if (o[0] === 'apagar') t.objectStore(o[1]).delete(o[2]);
+        else t.objectStore(o[0]).put(o[1]);
+      }
+      t.oncomplete = () => ok();
+      t.onerror = () => falha(t.error);
+      t.onabort = () => falha(t.error || new Error('Gravação cancelada'));
+    }));
   }
 
   const gravar = (store, obj) => escrever(store, s => s.put(obj)).then(() => obj);
@@ -108,7 +139,7 @@ const Banco = (() => {
     });
   }
 
-  return { abrir, obter, todos, porIndice, gravar, apagar, limpar, lerConfig, gravarConfig, apagarTudo };
+  return { abrir, obter, todos, porIndice, gravar, gravarJunto, apagar, limpar, lerConfig, gravarConfig, apagarTudo };
 })();
 
 // Perfil deste aparelho: identificador do aparelho, código do grupo e a conta

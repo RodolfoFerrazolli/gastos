@@ -1399,3 +1399,84 @@ button.g-pessoa .seta { margin-left: 2px; }
 .cb-para .pr { font-weight: 800; color: var(--azul); margin-bottom: 2px; display: flex; justify-content: space-between; }
 .cb-card .botao { margin-top: 10px; width: 100%; }
 .cb-card.eu { border-color: #f1dfae; background: #fffcf3; }
+
+/* v17 */
+.extrato-fim { height: 1px; }
+/* v17: Galeria — fotos tiradas no cadastro do veículo */
+.cartao.cartao-cadastro { border: 1.5px solid #cfe0f3; background: #f7fbff; }
+.selo.cadastro { background: #e3eefb; color: #2f6fb0; }
+.galeria-sep { font-size: 12.5px; font-weight: 800; color: #5d6f82; margin: 14px 4px 2px; text-transform: uppercase; letter-spacing: .3px; }
+.ver-fotos.grande { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ver-fotos.grande .mini { width: auto; height: 132px; }
+/* v17: lista de grupos com "a receber" e "você deve" juntos */
+.g-dir2 { display: block; font-size: 12px; font-weight: 700; text-align: right; line-height: 1.25; }
+.g-dir2 b { font-size: 15px; }
+.g-dir2.deve { margin-top: 3px; }
+/* v17: setas da sincronização sempre brancas (o envio fica em segundo plano); só giram enquanto sincroniza */
+.botao-icone.sync.neutro, .botao-icone.sync.neutro.sincronizando { color: #fff; }
+.nota-remover { background: #eef6ff; border: 1px solid #cfe0f3; border-radius: 10px; padding: 8px 10px; color: #2b4a6b; }
+
+/* v17: ajuda para instalar (primeira tela e janela "Como instalar") */
+.inst { background: #eef6ff; border: 1.5px solid #bcd6f2; border-radius: 16px; padding: 14px 14px 12px; margin-bottom: 18px; text-align: left; }
+.inst h3 { margin: 0 0 4px; font-size: 17.5px; color: var(--azul); }
+.inst .sub { margin: 0 0 8px; font-size: 14.2px; color: #42566b; line-height: 1.35; }
+.inst ol { margin: 0; padding: 0; list-style: none; counter-reset: p; }
+.inst li { position: relative; padding: 6px 0 6px 36px; font-size: 14.6px; line-height: 1.35; color: #1d2b3a; }
+.inst li::before { counter-increment: p; content: counter(p); position: absolute; left: 0; top: 4px; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--azul2); color: #fff; font-weight: 800; font-size: 14px; display: flex; align-items: center; justify-content: center; }
+.inst .ico { display: inline-flex; vertical-align: -4px; width: 24px; height: 22px; border: 1.5px solid #9bb6d3; border-radius: 6px; align-items: center;
+  justify-content: center; background: #fff; font-size: 14px; font-weight: 800; color: #2f6fb0; line-height: 1; }
+.inst .botao { width: 100%; margin-top: 12px; font-size: 17px; padding: 14px; text-decoration: none; display: flex; justify-content: center; }
+.inst .botao.verde, .janela-inst .botao.verde { background: var(--verde); border-color: var(--verde); color: #fff; }
+.inst .depois { display: block; text-align: center; margin: 8px auto 0; font-size: 14px; color: var(--azul2); text-decoration: underline; background: none; border: none; padding: 6px; }
+.inst.laranja { background: #fff4e0; border-color: #f0cf97; }
+.inst.laranja h3, .inst.laranja .sub { color: #6b3d00; }
+.inst.ok { background: #e9f7ee; border-color: #a9dcbc; }
+.inst.ok h3 { color: #1f6a3c; }
+.inst .nota { margin: 10px 0 0; font-size: 13.4px; background: #fff; border-radius: 10px; padding: 8px 10px; color: #42566b; border: 1px solid #d6e2ee; line-height: 1.35; }
+.inst.laranja .nota { border-color: #f0dcb6; color: #6b3d00; }
+.inst.na-janela { border: none; padding: 0; background: transparent; margin: 0; }
+.dialogo.janela-inst { padding: 16px; }
+
+/* v17: lembrete para instalar, na tela inicial (forte, mas sem atrapalhar) */
+.lemb { position: relative; background: linear-gradient(135deg, #e9f7ee, #eef6ff); border: 1.5px solid #9fd3b3; border-radius: 16px; padding: 14px 14px 10px; margin: 10px 14px 6px; }
+.lemb .lin { display: flex; gap: 12px; align-items: flex-start; }
+.lemb .ic { position: relative; flex: none; width: 46px; height: 46px; border-radius: 50%; background: #1f7a45; display: flex; align-items: center; justify-content: center; font-size: 23px; margin-top: 2px; }
+.lemb .ic::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 3px solid #1f7a45; animation: lemb-onda 2s ease-out infinite; }
+@keyframes lemb-onda { from { transform: scale(1); opacity: .75; } to { transform: scale(1.5); opacity: 0; } }
+.lemb .ic span { display: inline-block; animation: lemb-balanca 4s ease-in-out infinite; }
+@keyframes lemb-balanca { 0%, 78%, 100% { transform: rotate(0); } 82% { transform: rotate(-16deg); } 86% { transform: rotate(13deg); } 90% { transform: rotate(-9deg); } 94% { transform: rotate(5deg); } }
+.lemb h4 { margin: 0 0 3px; font-size: 16.5px; color: #1f5a37; }
+.lemb p { margin: 0; font-size: 14px; color: #34495e; line-height: 1.38; }
+.lemb .botao.verde { position: relative; overflow: hidden; margin-top: 12px; width: 100%; background: #1f7a45; border-color: #1f7a45; color: #fff; font-size: 16.5px; padding: 13px; }
+.lemb .botao.verde::after { content: ''; position: absolute; top: 0; bottom: 0; width: 38%; left: -60%; background: linear-gradient(100deg, transparent, rgba(255,255,255,.5), transparent);
+  animation: lemb-brilho 3s ease-in-out infinite; }
+@keyframes lemb-brilho { 0%, 50% { left: -60%; } 100% { left: 130%; } }
+.lemb .depois { display: block; margin: 6px auto 0; background: none; border: none; color: #2f5f8a; text-decoration: underline; font-size: 14px; padding: 6px; }
+.faixa-inst { display: flex; align-items: center; gap: 10px; margin: 10px 14px 6px; padding: 8px 8px 8px 12px; border-radius: 14px; background: #e9f7ee; border: 1.5px solid #9fd3b3; }
+.faixa-inst .ponto { position: relative; flex: none; width: 12px; height: 12px; border-radius: 50%; background: #1f7a45; }
+.faixa-inst .ponto::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: #1f7a45; animation: lemb-pisca 1.6s ease-out infinite; }
+@keyframes lemb-pisca { from { transform: scale(1); opacity: .7; } to { transform: scale(2.4); opacity: 0; } }
+.faixa-inst span { flex: 1; font-size: 14.2px; color: #1f5a37; font-weight: 600; line-height: 1.3; }
+.faixa-inst .botao { background: #1f7a45; border-color: #1f7a45; color: #fff; padding: 8px 14px; min-height: 0; font-size: 14px; margin: 0; }
+@media (prefers-reduced-motion: reduce) { .lemb *, .lemb *::after, .faixa-inst *::after { animation: none !important; } }
+
+/* v17: nada se perde (rascunho guardado sozinho) */
+.rasc { display: flex; gap: 12px; background: #fff7e0; border: 1.5px solid #f0cf6a; border-radius: 16px; padding: 12px; margin: 10px 14px 6px; }
+.rasc .mini { flex: none; width: 64px; height: 64px; border-radius: 12px; object-fit: cover; border: 1px solid #e6c766; }
+.rasc .mini.vazio { display: flex; align-items: center; justify-content: center; font-size: 30px; background: #fff; }
+.rasc .tx { flex: 1; min-width: 0; }
+.rasc h4 { margin: 0 0 2px; font-size: 16px; color: #6b4a00; }
+.rasc .det { font-size: 13.6px; color: #6b5a2a; margin: 0 0 4px; overflow-wrap: anywhere; }
+.rasc p { margin: 0; font-size: 13.6px; color: #4d4122; line-height: 1.35; }
+.rasc .bts { display: flex; gap: 8px; margin-top: 10px; }
+.rasc .bts .botao { flex: 1; min-height: 0; padding: 10px; font-size: 15px; margin: 0; }
+.rasc .bts .botao.verde { background: #1f7a45; border-color: #1f7a45; color: #fff; }
+.recuperado { background: #fff7e0; border: 1px solid #f0cf6a; color: #6b4a00; border-radius: 12px; padding: 9px 12px; font-size: 14px; margin: 0 0 12px; line-height: 1.35; }
+/* v17: tela estreita ou letra grande: os números da tela inicial ficam um embaixo do outro (nada passa da tela) */
+.numeros { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.numeros > div { min-width: 0; }
+.numeros b { overflow-wrap: anywhere; }
+/* v17: texto muito comprido (sem espaço) não estica a tela */
+.cartao > div:not(.direita):not(.miniatura) { min-width: 0; }
+.cartao .desc, .cartao .meta, .ver-cab .t, .ver-cab .s { overflow-wrap: anywhere; }

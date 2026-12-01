@@ -10,7 +10,6 @@
   let telaAtual = null;
   let dadosTela = null; // dados da tela atual (ex.: qual veículo está aberto), guardados também no histórico
   let urlsTemporarias = [];
-  let promptInstalacao = null;
   let swEsperando = null;
   let pedimosAtualizacao = false;
   let agendado = null;
@@ -23,6 +22,17 @@
   // Histórico das versões (o mais novo primeiro). Aparece em Configurações > "O que há de novo"
   // e abre sozinho uma vez depois de cada atualização.
   const NOVIDADES = [
+    { titulo: 'Versão 17', itens: [
+      '📝 <b>Nada se perde:</b> o que você está preenchendo (lançamento por voz, por foto ou por texto, gastos do veículo e o cadastro do veículo) vai sendo guardado sozinho. Se o app fechar antes do Salvar, a tela inicial mostra o que ficou, com <b>Continuar</b> ou <b>Descartar</b>.',
+      '💾 <b>Salvo de verdade:</b> ao tocar em Salvar, o lançamento e as fotos são gravados juntos no celular, de uma vez só.',
+      '📶 <b>Envio em segundo plano:</b> o app envia tudo sozinho quando o celular está no Wi-Fi (no iPhone, que não diz se é Wi-Fi, com qualquer internet). As setas lá em cima ficam sempre brancas e só giram enquanto envia; a etiqueta "Na fila" saiu. Para enviar na hora pelos dados móveis, toque nas setas.',
+      '🚪 <b>Sair da conta e Remover o app:</b> antes, o app envia o que falta (no Wi-Fi ou nos dados móveis). Sem internet nenhuma, ele pede para ligar e não apaga nada. Se outra pessoa entrar neste celular, o que você não enviou fica guardado e volta quando você entrar de novo.',
+      '📲 <b>Instalar o app:</b> a primeira tela mostra o passo a passo do seu celular (Chrome, outro navegador, Instagram/Facebook ou iPhone). Quem usa pelo navegador vê na tela inicial o lembrete <b>Instale o app</b> (dá para deixar para depois).',
+      '📷 <b>Galeria do veículo:</b> as fotos tiradas no cadastro do veículo aparecem no começo da Galeria. Para colocar ou tirar fotos, toque no lápis ✏️.',
+      '👥 <b>Grupos:</b> a tela inicial, a tela Lançamentos e a lista de grupos mostram <b>a receber</b> e <b>você deve</b> separados, iguais aos de dentro do grupo.',
+      '⚡ <b>Mais rápido:</b> o extrato da tela Lançamentos aparece aos poucos (o resto ao rolar) e as fotos carregam só quando aparecem. Em Configurações › Informações, veja a <b>Velocidade deste celular</b>.',
+      '🐞 <b>Correções:</b> "1.500" digitado vira mil e quinhentos (antes virava R$ 1,50); tocar duas vezes em Salvar não salva duas vezes; quando o servidor do Google está ocupado, a mensagem diz isso (em vez de "sem conexão").'
+    ] },
     { titulo: 'Versão 16', itens: [
       '🔎 <b>Filtrar:</b> em Lançamentos, um botão só, <b>Filtrar</b>, com <b>📅 Personalizado</b> (você digita De e Até). Em <b>Mostrar</b> dá para marcar mais de um (ex.: Lançamentos e Veículos).',
       '🚗 <b>Filtrar dentro do veículo:</b> só abastecimentos, só manutenções ou só despesas (ou mais de um), por 1, 2, 3 ou 12 meses ou Personalizado. O total passa a ser só do que está filtrado.',
@@ -162,15 +172,19 @@
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
+  // Formatadores guardados (v17): criar um a cada chamada custava ~30 µs (3.000 valores = 86 ms; guardado, 1 ms)
+  const FORMATADORES = {};
+  function formatador(chave, criar) { return FORMATADORES[chave] || (FORMATADORES[chave] = criar()); }
   function brl(v) {
     if (v == null || v === '' || isNaN(v)) return '—';
-    return Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    return formatador('brl', () => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })).format(Number(v));
   }
   function lerValor(t) {
     if (t == null) return null;
     let s = String(t).trim().replace(/[R$\s]/g, '');
     if (!s) return null;
     if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+    else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); // "1.500" é mil e quinhentos, não 1,50 (v17)
     const n = Number(s);
     return isFinite(n) ? Math.round(n * 100) / 100 : null;
   }
@@ -245,7 +259,9 @@
     return isNaN(t) ? Date.now() : t;
   }
   function hora(ms) {
-    return new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const d = new Date(ms);
+    if (isNaN(d.getTime())) return '—';
+    return formatador('hora', () => new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' })).format(d);
   }
   function chaveDia(ms) {
     const d = new Date(ms);
@@ -257,7 +273,9 @@
     const k = chaveDia(ms);
     if (k === hoje) return 'Hoje';
     if (k === ontem) return 'Ontem';
-    const t = new Date(ms).toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+    const d = new Date(ms);
+    if (isNaN(d.getTime())) return '—';
+    const t = formatador('dia', () => new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })).format(d);
     return t.charAt(0).toUpperCase() + t.slice(1);
   }
   function quando(ms) {
@@ -265,7 +283,7 @@
     const k = chaveDia(ms);
     if (k === chaveDia(Date.now())) return 'hoje às ' + hora(ms);
     if (k === chaveDia(Date.now() - 86400000)) return 'ontem às ' + hora(ms);
-    return new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' às ' + hora(ms);
+    return formatador('diaMes', () => new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' })).format(new Date(ms)) + ' às ' + hora(ms);
   }
   function fmtDuracao(s) {
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -302,10 +320,8 @@
     clearTimeout(toastRelogio);
     toastRelogio = setTimeout(() => t.classList.add('oculto'), ms);
   }
-  function toastSalvo(msg) {
-    if (Sync.conexao() === 'wifi') toast(msg + '.');
-    else toast(msg + ' no celular. Para enviar, toque nas setas vermelhas lá em cima.', 5000);
-  }
+  /** v17: o envio fica em segundo plano (no Wi-Fi, sozinho): sem "salvo no celular… toque nas setas". */
+  function toastSalvo(msg) { toast(msg + '.'); }
   // ------------------------------------------------------------------
   //  Diálogos: o "voltar" do Android fecha o diálogo (como "Cancelar").
   //  Cada diálogo aberto ganha uma entrada no histórico; quando ele fecha
@@ -484,6 +500,15 @@
       document.addEventListener('scroll', aoRolar, { capture: true, passive: true });
     });
   }
+  /** v17: o celular sem espaço é o erro mais comum ao gravar. A tela continua aberta (e o rascunho, guardado). */
+  function erroAoGravar(e) {
+    const cheio = !!e && (e.name === 'QuotaExceededError' || /quota|space|espa[çc]o/i.test(e.message || ''));
+    toast(cheio
+      ? 'O celular está sem espaço. Libere espaço (apague fotos ou apps que não usa) e toque em Salvar de novo: o que você preencheu continua aqui.'
+      : 'Não foi possível salvar no celular (' + ((e && e.message) || 'erro desconhecido') + '). Toque em Salvar de novo.', 8000);
+  }
+  /** v17: um aviso com um botão só ("Entendi"). */
+  function avisar(msg) { return escolher(msg, [{ texto: 'Entendi', valor: true, classe: 'primario' }]); }
   function confirmar(msg, sim = 'Confirmar', nao = 'Cancelar', { perigo = false } = {}) {
     return new Promise((ok) => {
       abrirDialogo(`<div class="fundo-dialogo"><div class="dialogo" role="dialog"><p>${esc(msg)}</p>
@@ -530,31 +555,7 @@
     $('nov-ok').onclick = () => fecharDialogo();
   }
 
-  // ------------------------------------------------------------------
-  //  Navegador: o app deve ser instalado pelo Google Chrome. Outros
-  //  navegadores (Samsung Internet, Edge, Opera, Firefox...) geram um
-  //  instalador próprio que o Play Protect bloqueia como "app de risco".
-  // ------------------------------------------------------------------
-  function navegadorNaoChrome() {
-    const ua = navigator.userAgent || '';
-    if (!/Android/i.test(ua)) return false;
-    if (/SamsungBrowser|EdgA\/|OPR\/|OPX\/|Opera|Firefox\/|YaBrowser|UCBrowser|MiuiBrowser|HuaweiBrowser|HeyTapBrowser|VivoBrowser|DuckDuckGo|; wv\)/i.test(ua)) return true;
-    // navegadores que se apresentam como Chrome no texto, mas dizem o próprio nome nas "marcas" (ex.: Brave)
-    const uad = navigator.userAgentData;
-    const marcas = (uad && Array.isArray(uad.brands)) ? uad.brands.map(b => b.brand).join(' | ') : '';
-    return /Samsung|Edge|Opera|Brave|Yandex|DuckDuckGo|Vivaldi|Kiwi|Mi Browser|Huawei/i.test(marcas);
-  }
-  function linkAbrirNoChrome(codigo) {
-    const u = new URL(location.href);
-    u.hash = '';
-    if (codigo) u.searchParams.set('codigo', codigo);
-    const reserva = 'https://play.google.com/store/apps/details?id=com.android.chrome';
-    return `intent://${u.host}${u.pathname}${u.search}#Intent;scheme=${u.protocol.replace(':', '')};package=com.android.chrome;` +
-      `S.browser_fallback_url=${encodeURIComponent(reserva)};end`;
-  }
-  function mostrarAvisoChrome() {
-    return navegadorNaoChrome() && !estaInstalado();
-  }
+  // v17: a ajuda para instalar (e o "Abrir no Chrome") ficou em instalar.js
 
   // ------------------------------------------------------------------
   //  Navegação (o botão "voltar" do Android também funciona)
@@ -574,6 +575,7 @@
     let certo = 0;
     const passo = () => {
       if (rolagemPendente !== marca) return;
+      extratoAte(y); // v17: o extrato é montado aos poucos; monta até a posição guardada
       if (Math.abs(window.scrollY - y) > 2) { window.scrollTo(0, y); certo = 0; } else certo++;
       if (certo < 6 && Date.now() < fim) setTimeout(passo, 50); else rolagemPendente = null;
     };
@@ -581,6 +583,10 @@
   }
   ['touchstart', 'wheel', 'keydown'].forEach(ev => window.addEventListener(ev, () => { rolagemPendente = null; }, { passive: true }));
   function mostrarTela(nome, { empilhar = true, dados = null } = {}) {
+    // v17: saiu do formulário sem salvar nem descartar (ex.: a sessão acabou): o que estava preenchido fica guardado
+    const acompanhada = Rascunho.telaAcompanhada();
+    if (acompanhada && acompanhada !== nome) Rascunho.parar();
+    document.querySelectorAll('[data-ultimo-toque]').forEach((b) => { delete b.dataset.ultimoToque; }); // v17: tela nova, Salvar vale de novo
     const yAntes = window.scrollY;
     document.querySelectorAll('.tela').forEach(t => t.classList.add('oculto'));
     $('tela-' + nome).classList.remove('oculto');
@@ -606,19 +612,23 @@
     }
   }
   async function podeSairDaTela() {
-    if (telaAtual === 'form' && Form.alterado) {
-      return confirmar('Descartar as alterações deste lançamento?', 'Descartar', 'Continuar editando');
+    // v17: descartou: o rascunho também sai
+    if (telaAtual === 'form' && (Form.alterado || Form.fotosNovas.length)) {
+      const ok = await confirmar('Descartar as alterações deste lançamento?', 'Descartar', 'Continuar editando');
+      if (ok) { Form.alterado = false; Form.fotosNovas = []; Rascunho.apagar(); }
+      return ok;
     }
-    if (telaAtual === 'voz' && (Gravador.gravando() || Voz.audio)) {
-      const ok = await confirmar('Descartar a gravação?', 'Descartar', 'Continuar');
-      if (ok) { Gravador.cancelar(); clearInterval(Voz.relogio); Voz.audio = null; }
+    if (telaAtual === 'voz' && (Gravador.gravando() || Voz.audio || Voz.fotos.length)) {
+      const ok = await confirmar(Voz.audio || Gravador.gravando() ? 'Descartar a gravação?' : 'Descartar as fotos?', 'Descartar', 'Continuar');
+      if (ok) { Gravador.cancelar(); clearInterval(Voz.relogio); Voz.audio = null; Voz.fotos = []; Rascunho.apagar(); }
       return ok;
     }
     if (telaAtual === 'foto' && Foto.fotos.length) {
       const ok = await confirmar('Descartar as fotos desta nota?', 'Descartar', 'Continuar');
-      if (ok) Foto.fotos = [];
+      if (ok) { Foto.fotos = []; Rascunho.apagar(); }
       return ok;
     }
+    if (['form', 'voz', 'foto'].includes(telaAtual)) Rascunho.apagar(); // nada mudou: não fica rascunho
     return true;
   }
   window.addEventListener('popstate', async () => {
@@ -662,9 +672,21 @@
       else exibirInicio();
     });
   }
+  // v17: toque duplo no "Salvar" salvava e voltava DUAS telas. O segundo toque logo em seguida (0,8 s) num botão de
+  // salvar/criar/enviar da mesma tela é ignorado (ao trocar de tela, vale de novo: mostrarTela limpa a marca).
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (!b || !/-(salvar|criar|enviar)$/.test(b.id || '') || b.id === 'bv-aba-criar') return;
+    const agora = Date.now();
+    if (Number(b.dataset.ultimoToque || 0) > agora - 800) { e.stopImmediatePropagation(); e.preventDefault(); return; }
+    b.dataset.ultimoToque = String(agora);
+  }, true);
   function concluirEVoltar() {
     Form.alterado = false;
+    Form.fotosNovas = []; // v17: já foram gravadas (o "voltar" não pergunta se quer descartar)
+    Form.removerIds = [];
     Voz.audio = null;
+    Voz.fotos = [];
     Foto.fotos = [];
     voltar();
   }
@@ -756,13 +778,16 @@
     $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('bv-comecar').click(); } });
   });
 
-  function avisoChromeHtml(codigo, classe) {
-    return `<div class="${classe}"><span><b>Use o Google Chrome.</b> Instalado por este navegador, o app é bloqueado pelo Play Protect como “app de risco”. Pelo Chrome ele instala sem esse aviso.</span>` +
-      `<a class="botao pequeno" href="${esc(linkAbrirNoChrome(codigo))}">Abrir no Chrome</a></div>`;
-  }
+  /** v17: o cartão com o passo a passo para instalar, do jeito deste celular (instalar.js). */
   function renderAvisoChromeBoasVindas() {
-    $('bv-chrome').innerHTML = mostrarAvisoChrome() ? avisoChromeHtml($('bv-codigo').value.trim(), 'aviso-chrome') : '';
+    trocarHtml($('bv-chrome'), Instalar.cartaoBoasVindas($('bv-codigo').value.trim()));
   }
+  $('bv-chrome').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-inst]');
+    if (!b) return;
+    if (b.dataset.inst === 'instalar') Instalar.instalar($('bv-codigo').value.trim());
+    if (b.dataset.inst === 'agora-nao') Instalar.agoraNao();
+  });
 
   // ------------------------------------------------------------------
   //  Código do grupo: vem no link de convite (?codigo=...) e fica guardado no celular.
@@ -880,19 +905,14 @@
   async function concluirEntrada(r, anterior, temp) {
     const contaAnterior = anterior && anterior.contaId;
     if (contaAnterior && contaAnterior !== r.conta.id) {
-      // outra pessoa entrando neste celular: os dados da conta anterior saem daqui (continuam no servidor)
-      const n = await Sync.pendentes();
-      if (n > 0) {
-        const ok = await confirmar(
-          `Este celular tem ${plural(n, '1 lançamento', '# lançamentos')} de ${anterior.nome || 'outra conta'} ainda não ${plural(n, 'enviado', 'enviados')}. ` +
-          `Entrando com outra conta, ${plural(n, 'ele será apagado', 'eles serão apagados')} deste celular.`, 'Apagar e entrar', 'Cancelar');
-        if (!ok) {
-          try { await Api.chamar('sair', {}, { perfil: Object.assign({}, temp, { token: r.token }), tempoMs: 8000 }); } catch (e) { /* sem problema */ }
-          return;
-        }
-      }
+      // outra pessoa entrando neste celular: os dados da conta anterior saem daqui (continuam no servidor).
+      // v17: o que ela ainda não enviou fica guardado neste celular, separado, e volta quando ela entrar de novo aqui.
+      await Sync.esperarParar();
+      await Sync.guardarDaConta(contaAnterior);
       await limparDadosLocais();
     }
+    // v17: a conta que está entrando tinha coisas guardadas neste celular? voltam agora (e vão na sincronização)
+    try { await Sync.restaurarDaConta(r.conta.id); } catch (e) { /* fica guardado para a próxima vez */ }
     await Banco.gravarConfig('codigoGrupo', temp.codigo);
     await Perfil.salvar({
       aparelhoId: temp.aparelhoId, codigo: temp.codigo, token: r.token, contaId: r.conta.id, nome: r.conta.nome,
@@ -910,7 +930,7 @@
     exibirInicio();
     toast(`Olá, ${r.conta.nome.split(' ')[0]}!`);
     // traz o histórico da conta (no Wi-Fi também envia o que estiver pendente neste celular)
-    Sync.sincronizar(Sync.conexao() === 'wifi' ? {} : { somenteBaixar: true });
+    Sync.sincronizar(Sync.automatico() ? {} : { somenteBaixar: true });
     if (r.organizador) buscarPedidos(true);
     talvezPedirEmail();
   }
@@ -1162,7 +1182,7 @@
     }
     if (l.status === 'aguardando_ia') selos.push(`<span class="selo aguardando">${nota ? 'Aguardando leitura' : 'Aguardando IA'}</span>`);
     if (l.status === 'erro_ia') selos.push('<span class="selo erro">Preencher</span>');
-    if (l.sync === 'pendente' || anexos.some(a => !a.enviado && a.blob)) selos.push('<span class="selo fila">Na fila</span>');
+    // v17: sem a etiqueta "Na fila" (o envio fica em segundo plano)
     const icones = (nota ? `🧾${fotos > 1 ? fotos : ''} ` : fotos ? `📷${fotos > 1 ? fotos : ''} ` : '') + (temAudio ? '🎤 ' : '') + (l.lat != null ? '📍' : '');
     return `<div class="cartao" data-id="${esc(l.id)}">
       <div><div class="desc">${esc(desc)}</div><div class="meta">${esc(meta)} ${icones}</div></div>
@@ -1309,9 +1329,100 @@
     });
   }
 
+  // v17: a montagem da tela principal. Só a última montagem escreve na tela (a sincronização e o "voltar" podem pedir
+  // ao mesmo tempo); o extrato só é montado na tela Lançamentos, aos poucos (100 de cada vez, o resto ao rolar),
+  // e só é montado de novo se alguma coisa mudou.
+  let montagemInicio = 0;
+  let tempoInicioMs = null; // "Velocidade deste celular" (Configurações › Informações)
+  const LOTE_EXTRATO = 100;
+  const EXTRATO = { assinatura: '', itens: [], porLanc: {}, pos: 0, dia: '', observador: null };
+  const htmlEscrito = new Map();
+  /** Só troca o conteúdo se mudou (não reinicia animações nem mexe na rolagem à toa). */
+  function trocarHtml(el, html) {
+    if (!el) return;
+    if (htmlEscrito.get(el) === html && el.innerHTML) return;
+    el.innerHTML = html;
+    htmlEscrito.set(el, html);
+  }
+  function assinaturaDoExtrato(itensExt, porLanc) {
+    const partes = [JSON.stringify(EXT), chaveDia(Date.now()), itensExt.length];
+    for (const x of itensExt) {
+      if (x.l) {
+        const a = porLanc[x.l.id] || [];
+        partes.push(x.l.id + '|' + (x.l.alteradoEm || 0) + '|' + (x.l.status || '') + '|' + x.l.valorTotal + '|' + a.length);
+      } else partes.push(x.html);
+    }
+    return partes.join('\n');
+  }
+  function htmlDoLote(fim) {
+    let html = '';
+    const E = EXTRATO;
+    for (; E.pos < fim && E.pos < E.itens.length; E.pos++) {
+      const x = E.itens[E.pos];
+      const k = chaveDia(x.quando);
+      if (k !== E.dia) { E.dia = k; html += `<div class="dia">${esc(rotuloDia(x.quando))}</div>`; }
+      html += x.l ? cartao(x.l, E.porLanc[x.l.id] || []) : x.html;
+    }
+    return html;
+  }
+  /** Põe mais um lote no fim do extrato (chamado ao rolar perto do fim). */
+  function maisExtrato() {
+    const E = EXTRATO;
+    const fim = $('extrato-fim');
+    if (!fim || E.pos >= E.itens.length) return false;
+    fim.insertAdjacentHTML('beforebegin', htmlDoLote(E.pos + LOTE_EXTRATO));
+    if (E.pos >= E.itens.length) { if (E.observador) E.observador.disconnect(); fim.remove(); }
+    return true;
+  }
+  /** v17: ao voltar para a lista no mesmo lugar, monta os lotes que faltam até a posição guardada. */
+  function extratoAte(y) {
+    if (telaAtual !== 'lancamentos') return;
+    let voltas = 0;
+    while (document.documentElement.scrollHeight < y + window.innerHeight + 200 && voltas++ < 200) {
+      if (!maisExtrato()) break;
+    }
+  }
+  function montarExtrato(itens, itensExt, porLanc) {
+    const lista = $('lista');
+    const E = EXTRATO;
+    if (!itens.length) {
+      E.assinatura = '';
+      trocarHtml(lista, '<div class="vazio">Nenhum lançamento ainda.<br>Toque no <b>+</b> lá embaixo para lançar seu primeiro gasto (por voz, foto ou texto).</div>');
+      return;
+    }
+    if (!itensExt.length) {
+      E.assinatura = '';
+      trocarHtml(lista, '<div class="vazio">Nada aqui com esse filtro.</div>');
+      return;
+    }
+    const assinatura = assinaturaDoExtrato(itensExt, porLanc);
+    if (assinatura === E.assinatura && lista.querySelector('.cartao, [data-registro], [data-gdesp], [data-gpag]')) return; // nada mudou
+    E.assinatura = assinatura;
+    E.itens = itensExt;
+    E.porLanc = porLanc;
+    E.pos = 0;
+    E.dia = '';
+    if (E.observador) { E.observador.disconnect(); E.observador = null; }
+    const jaMontados = lista.querySelectorAll('.cartao, [data-registro], [data-gdesp], [data-gpag]').length;
+    let html = htmlDoLote(Math.max(LOTE_EXTRATO, jaMontados)); // mantém a mesma quantidade já vista (não encurta a lista embaixo do dedo)
+    if (E.pos < E.itens.length) html += '<div id="extrato-fim" class="extrato-fim" aria-hidden="true"></div>';
+    lista.innerHTML = html;
+    htmlEscrito.delete(lista);
+    const fim = $('extrato-fim');
+    if (fim && 'IntersectionObserver' in window) {
+      E.observador = new IntersectionObserver((ent) => { if (ent.some(e => e.isIntersecting)) maisExtrato(); }, { rootMargin: '1200px 0px' });
+      E.observador.observe(fim);
+    } else if (fim) {
+      while (maisExtrato()) { /* sem IntersectionObserver: monta tudo */ }
+    }
+  }
+
   async function renderInicio() {
     if (removido) return;
+    const minha = ++montagemInicio;
+    const t0 = performance.now();
     const perfil = await Perfil.obter();
+    if (minha !== montagemInicio) return;
     if (!perfil || !perfil.token) { iniciarBoasVindas(motivoEntrada(perfil)); return; }
     $('ini-nome').textContent = 'Olá, ' + perfil.nome;
     const lancs = (await Banco.todos('lancamentos'))
@@ -1326,6 +1437,7 @@
     const doVeiculo = await Veiculos.paraInicio();
     // V9: dos grupos, só o que saiu do bolso da pessoa (a despesa que ela pagou, pelo valor cheio, e o acerto que ela pagou)
     const doGrupo = await Grupos.paraInicio();
+    if (minha !== montagemInicio) return;
     const itens = lancs.map(l => ({ quando: l.dataHora || 0, valor: l.valorTotal, l, fonte: 'lancamentos' }))
       .concat(doVeiculo.map(g => ({ quando: g.quando, valor: g.valor, html: g.html, resumo: g.resumo, comHora: g.comHora, fonte: 'veiculos' })))
       .concat(doGrupo.map(g => ({ quando: g.quando, valor: g.valor, html: g.html, resumo: g.resumo, comHora: g.comHora, fonte: 'grupos' })))
@@ -1335,52 +1447,47 @@
     const comValor = itens.filter(x => x.valor != null);
     const totalHoje = comValor.filter(x => chaveDia(x.quando) === hoje).reduce((s, x) => s + Number(x.valor), 0);
     const total = comValor.reduce((s, x) => s + Number(x.valor), 0);
-    // V15: o extrato da tela Lançamentos pode ser filtrado (a tela inicial continua com tudo)
-    const filtrando = filtroAtivo(EXT);
-    const itensExt = filtrando ? filtrarExtrato(itens) : itens;
-    const comValorExt = itensExt.filter(x => x.valor != null);
-    const hojeExt = comValorExt.filter(x => chaveDia(x.quando) === hoje).reduce((s, x) => s + Number(x.valor), 0);
-    const totalExt = comValorExt.reduce((s, x) => s + Number(x.valor), 0);
-    const f = filtrando ? ' class="filt"' : '';
-    $('totais').innerHTML = `<div><small${f}>Hoje${filtrando ? ' (filtrado)' : ''}</small> <b>${brl(Math.round(hojeExt * 100) / 100)}</b></div>` +
-      `<div><small${f}>Total lançado${filtrando ? ' (filtrado)' : ''}</small> <b>${brl(Math.round(totalExt * 100) / 100)}</b></div>`;
-    desenharFiltrosExtrato();
     // tela inicial (V7): Hoje e Total, o último lançamento e o resumo dos veículos
-    $('ini-numeros').innerHTML = `<div><small>Hoje</small><b>${brl(Math.round(totalHoje * 100) / 100)}</b></div><div><small>Total lançado</small><b>${brl(Math.round(total * 100) / 100)}</b></div>`;
+    trocarHtml($('ini-numeros'), `<div><small>Hoje</small><b>${brl(Math.round(totalHoje * 100) / 100)}</b></div><div><small>Total lançado</small><b>${brl(Math.round(total * 100) / 100)}</b></div>`);
     const ult = itens[0];
     // V10: o que entrou no extrato neste mês (lançamentos, gastos dos veículos e o que a pessoa pagou nos grupos)
     const agoraD = new Date();
     const doMes = itens.filter((x) => { const d = new Date(x.quando); return d.getMonth() === agoraD.getMonth() && d.getFullYear() === agoraD.getFullYear(); });
     const somaMes = doMes.filter(x => x.valor != null).reduce((s2, x) => s2 + Number(x.valor), 0);
     $('ini-ultimo').classList.add('ini-resumo');
-    $('ini-ultimo').innerHTML = !ult ? 'Nenhum lançamento ainda. Toque aqui e depois no <b>+</b> para lançar.'
+    trocarHtml($('ini-ultimo'), !ult ? 'Nenhum lançamento ainda. Toque aqui e depois no <b>+</b> para lançar.'
       : `<div>Este mês: <b>${brl(Math.round(somaMes * 100) / 100)}</b> · ${plural(doMes.length, '1 lançamento', '# lançamentos')}</div>` +
-        '<div>Último: ' + esc([ult.l ? descricaoLanc(ult.l) : ult.resumo, ult.valor != null ? brl(ult.valor) : '', quandoCurto(ult.quando, ult.l ? true : ult.comHora)].filter(Boolean).join(' · ')) + '</div>';
-    Veiculos.resumoInicio().then((r) => { $('ini-veiculos').textContent = r.texto; }).catch(() => { /* fica como estava */ });
-    Grupos.resumoInicio().then((h) => { $('ini-grupos').innerHTML = h; }).catch(() => { /* fica como estava */ });
-    Radar.resumoInicio().then((h) => { $('ini-radar').innerHTML = h; }).catch(() => { /* fica como estava */ }); // V15
-    Grupos.cartaoLancamentos().then((h) => { $('lc-grupos').innerHTML = h; }).catch(() => { /* fica como estava */ });
+        '<div>Último: ' + esc([ult.l ? descricaoLanc(ult.l) : ult.resumo, ult.valor != null ? brl(ult.valor) : '', quandoCurto(ult.quando, ult.l ? true : ult.comHora)].filter(Boolean).join(' · ')) + '</div>');
+    Veiculos.resumoInicio().then((r) => { if (minha === montagemInicio) $('ini-veiculos').textContent = r.texto; }).catch(() => { /* fica como estava */ });
+    Grupos.resumoInicio().then((h) => { if (minha === montagemInicio) trocarHtml($('ini-grupos'), h); }).catch(() => { /* fica como estava */ });
+    Radar.resumoInicio().then((h) => { if (minha === montagemInicio) trocarHtml($('ini-radar'), h); }).catch(() => { /* fica como estava */ }); // V15
+    Grupos.cartaoLancamentos().then((h) => { if (minha === montagemInicio) trocarHtml($('lc-grupos'), h); }).catch(() => { /* fica como estava */ });
 
-    if (!itens.length) {
-      $('lista').innerHTML = '<div class="vazio">Nenhum lançamento ainda.<br>Toque no <b>+</b> lá embaixo para lançar seu primeiro gasto (por voz, foto ou texto).</div>';
-    } else if (!itensExt.length) {
-      $('lista').innerHTML = '<div class="vazio">Nada aqui com esse filtro.</div>';
-    } else {
-      let html = '';
-      let diaAtual = '';
-      itensExt.forEach(x => {
-        const k = chaveDia(x.quando);
-        if (k !== diaAtual) { diaAtual = k; html += `<div class="dia">${esc(rotuloDia(x.quando))}</div>`; }
-        html += x.l ? cartao(x.l, porLanc[x.l.id] || []) : x.html;
-      });
-      $('lista').innerHTML = html;
+    // V15: o extrato da tela Lançamentos pode ser filtrado (a tela inicial continua com tudo).
+    // v17: só é montado quando a tela Lançamentos está aberta.
+    if (telaAtual === 'lancamentos') {
+      const filtrando = filtroAtivo(EXT);
+      const itensExt = filtrando ? filtrarExtrato(itens) : itens;
+      const comValorExt = itensExt.filter(x => x.valor != null);
+      const hojeExt = comValorExt.filter(x => chaveDia(x.quando) === hoje).reduce((s, x) => s + Number(x.valor), 0);
+      const totalExt = comValorExt.reduce((s, x) => s + Number(x.valor), 0);
+      const f = filtrando ? ' class="filt"' : '';
+      trocarHtml($('totais'), `<div><small${f}>Hoje${filtrando ? ' (filtrado)' : ''}</small> <b>${brl(Math.round(hojeExt * 100) / 100)}</b></div>` +
+        `<div><small${f}>Total lançado${filtrando ? ' (filtrado)' : ''}</small> <b>${brl(Math.round(totalExt * 100) / 100)}</b></div>`);
+      desenharFiltrosExtrato();
+      montarExtrato(itens, itensExt, porLanc);
     }
-    await renderAlertas(lancs, perfil);
+    await renderAlertas(lancs, perfil, minha);
+    if (minha !== montagemInicio) return;
     await atualizarIconeSync();
+    if (minha === montagemInicio && telaAtual === 'inicio') tempoInicioMs = performance.now() - t0;
   }
 
-  async function renderAlertas(lancs, perfil) {
+  async function renderAlertas(lancs, perfil, minha) {
     const html = [];
+    // v17: o que foi preenchido e não foi salvo (o app fechou antes do Salvar): Continuar ou Descartar
+    const rascunhos = await Rascunho.cartoesHtml();
+    if (rascunhos) html.push(rascunhos);
     if (!Api.urlConfigurada()) html.push(alerta('vermelho', 'O app ainda não tem o endereço do servidor. Avise o organizador (arquivo config.js).'));
     if (perfil.codigoInvalido) html.push(alerta('vermelho', 'O código do grupo mudou. Peça ao organizador o link novo do app e abra-o neste celular.'));
     if (swEsperando) html.push(alerta('azul', 'Há uma nova versão do app.', 'Atualizar', 'atualizar-app'));
@@ -1425,16 +1532,10 @@
     const pn = permissaoAvisosAdmin();
     if (pn === 'pedir') html.push(alerta('laranja', '🔔 Este celular recebe os avisos do Administrador. Para eles não serem desligados, permita as notificações também neste app.', 'Permitir', 'permitir-notificacoes'));
     if (pn === 'bloqueada') html.push(alerta('laranja', '🔔 Este celular recebe os avisos do Administrador, mas as notificações deste app estão bloqueadas. Ligue em Configurações › Aplicativos › Gastos › Notificações.'));
-    if (mostrarAvisoChrome()) {
-      // no Chrome a pessoa entra com o mesmo nome e senha; antes disso, o que está pendente precisa ser enviado
-      const n = await Sync.pendentes();
-      html.push(`<div class="alerta-caixa laranja coluna"><span><b>Para instalar o app, use o Google Chrome.</b> Por este navegador o Android bloqueia a instalação (“app de risco”, Play Protect). ` +
-        `No Chrome, entre com o mesmo nome e senha.${n ? ' Antes, toque nas setas lá em cima para enviar seus lançamentos.' : ''}</span>` +
-        `<a class="botao pequeno" href="${esc(linkAbrirNoChrome(perfil.codigo))}">Abrir no Chrome</a></div>`);
-    } else if (promptInstalacao && !estaInstalado()) {
-      html.push(alerta('azul', 'Instale o app na tela inicial do celular.', 'Instalar', 'instalar'));
-    }
-    $('alertas').innerHTML = html.join('');
+    // v17: enquanto não estiver instalado, o lembrete (forte, mas sem atrapalhar)
+    html.push(Instalar.htmlInicio());
+    if (minha != null && minha !== montagemInicio) return; // v17: uma montagem mais nova já vai escrever
+    trocarHtml($('alertas'), html.join(''));
   }
 
   // ---- ícone de sincronização no topo: vermelho = falta enviar, amarelo = enviando, verde = tudo certo
@@ -1448,41 +1549,17 @@
     if (ms) rotuloRelogio = setTimeout(() => el.classList.add('oculto'), ms);
   }
 
+  /** v17: as setas ficam sempre brancas, sem número (o envio fica em segundo plano); só giram enquanto o app envia e recebe. */
   async function atualizarIconeSync() {
     if (removido) return;
     const btn = $('btn-sync');
-    let estado = 'ok';
-    let titulo = 'Tudo sincronizado';
-    let n = 0;
-    if (Sync.estaRodando()) {
-      estado = 'sincronizando';
-      titulo = 'Sincronizando…';
-    } else {
-      n = await Sync.pendentes();
-      const ultima = await Banco.lerConfig('ultimaSync', 0);
-      const erro = await Banco.lerConfig('ultimoErro', null);
-      const falhou = !!(erro && erro.quando && erro.quando >= (ultima || 0));
-      if (Sync.estaRodando()) {
-        estado = 'sincronizando';
-        titulo = 'Sincronizando…';
-      } else if (n > 0) {
-        estado = 'pendente';
-        titulo = plural(n, '1 lançamento aguardando envio', '# lançamentos aguardando envio') + '. Toque para sincronizar.';
-      } else if (falhou || !ultima) {
-        estado = 'pendente';
-        titulo = falhou ? 'A última sincronização não deu certo. Toque para tentar de novo.' : 'Toque para sincronizar.';
-      }
-    }
-    btn.classList.remove('ok', 'pendente', 'sincronizando');
-    btn.classList.add(estado);
-    btn.title = titulo;
-    btn.setAttribute('aria-label', titulo);
-    const cont = $('sync-contador');
-    cont.textContent = n > 9 ? '9+' : String(n);
-    cont.classList.toggle('oculto', !(estado === 'pendente' && n > 0));
-    // "Sincronizado" não pode continuar aparecendo se já há algo novo para enviar
-    const r = $('sync-rotulo');
-    if (estado !== 'ok' && r.classList.contains('verde') && !r.classList.contains('oculto')) rotulo('');
+    const rodando = Sync.estaRodando();
+    btn.classList.remove('ok', 'pendente');
+    btn.classList.add('neutro');
+    btn.classList.toggle('sincronizando', rodando);
+    const titulo = rodando ? 'Sincronizando…' : 'Sincronizar agora';
+    if (btn.title !== titulo) { btn.title = titulo; btn.setAttribute('aria-label', titulo); }
+    $('sync-contador').classList.add('oculto');
   }
 
   $('lista').addEventListener('click', (e) => {
@@ -1523,28 +1600,23 @@
         .sort((a, b) => (a.dataHora || 0) - (b.dataHora || 0))[0];
       if (l) abrirLancamento(l.id);
     }
-    if (acao === 'instalar' && promptInstalacao) {
-      promptInstalacao.prompt();
-      try { await promptInstalacao.userChoice; } catch (x) { /* ignora */ }
-      promptInstalacao = null;
-      renderInicio();
-    }
+    if (acao === 'instalar') Instalar.instalar((await Perfil.obter() || {}).codigo || ''); // v17
+    if (acao === 'instalar-depois') Instalar.lembrarDepois(); // v17: vira a faixa fina até o app abrir de novo
+    if (acao === 'rascunho-continuar') continuarRascunho(b.dataset.id); // v17
+    if (acao === 'rascunho-descartar') descartarRascunho(b.dataset.id); // v17
   });
 
   // Setas de sincronização: tocar sincroniza (se já estão girando, mostra "Sincronizando…" por 3 s);
   // tocar e segurar mostra a situação atual por 3 s.
   let seguraRelogio = null;
   let segurou = false;
+  /** v17: "tocar e segurar" mostra a situação só para quem pediu, sem vermelho (o envio fica em segundo plano). */
   async function mostrarSituacaoSync() {
-    if (Sync.estaRodando()) { rotulo('Sincronizando…', 'amarelo', 3000); return; }
+    if (Sync.estaRodando()) { rotulo('Sincronizando…', '', 3000); return; }
     const n = await Sync.pendentes();
     const ultima = await Banco.lerConfig('ultimaSync', 0);
-    const erro = await Banco.lerConfig('ultimoErro', null);
-    const falhou = !!(erro && erro.quando && erro.quando >= (ultima || 0));
-    const semInternet = Sync.conexao() === 'offline' ? ' · sem internet' : '';
-    if (n > 0) rotulo(plural(n, '1 lançamento para enviar', '# lançamentos para enviar') + semInternet, 'vermelho', 3000);
-    else if (falhou || !ultima) rotulo('Não sincronizado' + semInternet, 'vermelho', 3000);
-    else rotulo('Sincronizado', 'verde', 3000);
+    if (n > 0) rotulo(plural(n, '1 lançamento para enviar', '# lançamentos para enviar') + (Sync.automatico() ? '' : ' · vai no Wi-Fi'), '', 3500);
+    else rotulo(ultima ? 'Sincronizado ' + quando(ultima) : 'Toque para sincronizar', '', 3000);
   }
   $('btn-sync').addEventListener('pointerdown', () => {
     segurou = false;
@@ -1559,7 +1631,7 @@
   });
   $('btn-sync').onclick = () => {
     if (segurou) { segurou = false; return; } // foi "tocar e segurar": só mostra a situação
-    if (Sync.estaRodando()) { rotulo('Sincronizando…', 'amarelo', 3000); return; }
+    if (Sync.estaRodando()) { rotulo('Sincronizando…', '', 3000); return; }
     Sync.sincronizar({ manual: true });
   };
   // V10: o cartão da tela inicial abre a tela Lançamentos; lá, o "+" mostra Lançar por voz, por foto e por texto.
@@ -1627,14 +1699,14 @@
     return soIcone ? nome : '';
   }
   (function dicasDosIcones() {
-    let relogio = null, alvo = null, segurado = null, x0 = 0, y0 = 0;
+    let relogio = null, segurado = null, x0 = 0, y0 = 0;
     const parar = () => { clearTimeout(relogio); relogio = null; };
     document.addEventListener('pointerdown', (e) => {
       parar(); segurado = null;
       const b = e.target.closest && e.target.closest('button, [role="button"]');
       const nome = nomeDoIcone(b);
       if (!nome) return;
-      alvo = b; x0 = e.clientX; y0 = e.clientY;
+      x0 = e.clientX; y0 = e.clientY;
       relogio = setTimeout(() => { segurado = b; mostrarDica(b, nome); }, 500);
     }, true);
     document.addEventListener('pointermove', (e) => { if (relogio && Math.hypot(e.clientX - x0, e.clientY - y0) > 12) parar(); }, true);
@@ -1684,6 +1756,7 @@
     Form.token = novoId();
     await preencherForm();
     mostrarTela('form');
+    Rascunho.comecar(rascunhoForm()); // v17
     capturarGpsForm(Form.token);
   }
 
@@ -1741,6 +1814,7 @@
     Form.token = novoId();
     await preencherForm();
     mostrarTela('form');
+    Rascunho.comecar(rascunhoForm()); // v17
   }
 
   async function preencherForm() {
@@ -1786,7 +1860,7 @@
     let msg = '';
     if (l.status === 'aguardando_ia') {
       classe = 'laranja';
-      msg = '<b>Aguardando a IA.</b> O áudio é interpretado quando for enviado (no Wi-Fi ou pelas setas lá em cima). Se preferir, preencha você mesmo: com valor e categoria preenchidos, o lançamento fica confirmado.';
+      msg = '<b>Aguardando a IA.</b> A IA interpreta o áudio sozinha. Se preferir, preencha você mesmo: com valor e categoria preenchidos, o lançamento fica confirmado.';
     } else if (l.status === 'revisar') {
       msg = '<b>A IA preencheu os campos abaixo.</b> Confira, corrija se precisar e toque em Confirmar.<div id="f-falta-resumo"></div>';
     } else if (l.status === 'erro_ia') {
@@ -1822,7 +1896,7 @@
     let msg = '';
     if (l.status === 'aguardando_ia') {
       classe = 'laranja';
-      msg = '<b>Aguardando a leitura da nota.</b> Ela é lida quando for enviada (no Wi-Fi ou pelas setas lá em cima). Se preferir, preencha você mesmo: com valor e categoria preenchidos, o lançamento fica confirmado.';
+      msg = '<b>Aguardando a leitura da nota.</b> A IA lê a nota sozinha. Se preferir, preencha você mesmo: com valor e categoria preenchidos, o lançamento fica confirmado.';
     } else if (l.status === 'revisar') {
       msg = `<b>Os dados vieram ${fonte || 'da nota'}.</b> Confira, corrija se precisar e toque em Confirmar.<div id="f-falta-resumo"></div>`;
     } else if (l.status === 'erro_ia') {
@@ -1901,7 +1975,7 @@
   $('tela-form').addEventListener('change', (e) => { if (e.target.type !== 'file') { Form.alterado = true; marcarFaltandoLanc(); } });
 
   function miniatura(blob, chave) {
-    const conteudo = blob ? `<img src="${urlDe(blob)}" alt="foto">` : '<div class="sem-arquivo">☁️ Foto guardada no servidor<b>Toque para ver</b></div>';
+    const conteudo = blob ? `<img src="${urlDe(blob)}" alt="foto" decoding="async">` : '<div class="sem-arquivo">☁️ Foto guardada no servidor<b>Toque para ver</b></div>';
     return `<div class="foto" data-ver="${esc(chave)}" role="button" aria-label="Ver a foto">${conteudo}` +
       `<button class="remover" type="button" data-remover="${esc(chave)}" aria-label="Remover foto">✕</button></div>`;
   }
@@ -1957,6 +2031,7 @@
     listasVisor['f-fotos'] = existentes.map(a => ({ chave: 'e:' + a.id, blob: a.blob || null, arquivoId: a.id }))
       .concat(Form.fotosNovas.map(f => ({ chave: 'n:' + f.id, blob: f.blob, arquivoId: '' })));
     $('f-fotos').innerHTML = html.join('') || '<small class="dica">Nenhuma foto.</small>';
+    Rascunho.mudou(); // v17
   }
   $('f-fotos').addEventListener('click', (e) => {
     const chave = toqueNaMiniatura(e, 'f-fotos');
@@ -2068,25 +2143,26 @@
           if (salvo[k] !== undefined) l[k] = salvo[k];
         });
       }
-      await Banco.gravar('lancamentos', l);
-      for (const f of Form.fotosNovas) {
-        await Banco.gravar('arquivos', {
-          id: f.id, lancamentoId: l.id, tipo: 'foto', mime: 'image/jpeg', blob: f.blob,
-          tamanho: f.blob.size, criadoEm: Date.now(), enviado: false
-        });
-      }
+      // v17: o lançamento e as fotos vão juntos, numa gravação só (ou tudo, ou nada), gravada de verdade no celular
+      const ops = [['lancamentos', l]];
+      const agora = Date.now();
+      Form.fotosNovas.forEach((f, i) => ops.push(['arquivos', {
+        id: f.id, lancamentoId: l.id, tipo: 'foto', mime: 'image/jpeg', blob: f.blob,
+        tamanho: f.blob.size, criadoEm: agora + i, enviado: false
+      }]));
       for (const id of Form.removerIds) {
         const a = await Banco.obter('arquivos', id);
         if (!a) continue;
-        if (a.enviado) { a.remover = true; await Banco.gravar('arquivos', a); }
-        else await Banco.apagar('arquivos', id);
+        if (a.enviado) { a.remover = true; ops.push(['arquivos', a]); } else ops.push(['apagar', 'arquivos', id]);
       }
+      await Banco.gravarJunto(ops);
     } catch (e) {
-      toast('Não foi possível salvar no aparelho: ' + e.message, 5000);
+      erroAoGravar(e);
       return;
     } finally {
       botao.disabled = false;
     }
+    Rascunho.apagar(); // v17
     toastSalvo(Form.modo === 'revisar' ? 'Lançamento confirmado' : 'Lançamento salvo');
     concluirEVoltar();
     agendarSync(800);
@@ -2134,8 +2210,10 @@
     $('voz-tempo').textContent = 'Toque para gravar';
     $('voz-mic').classList.remove('gravando');
     $('voz-mic').textContent = '🎤';
+    Voz.audioId = novoId(); // v17: o áudio no rascunho
     renderFotosVoz();
     mostrarTela('voz');
+    Rascunho.comecar(rascunhoVoz()); // v17
     capturarGpsVoz(Voz.token);
   }
 
@@ -2163,7 +2241,9 @@
     $('voz-mic').classList.add('gravando');
     $('voz-mic').textContent = '⏹';
     atualizarTempo();
-    Voz.relogio = setInterval(atualizarTempo, 500);
+    Voz.audioId = novoId(); // v17: áudio novo no rascunho
+    let n = 0;
+    Voz.relogio = setInterval(() => { atualizarTempo(); if (++n % 10 === 0) Rascunho.mudou(0); }, 500); // v17: a cada 5 s
   };
 
   async function pararGravacao() {
@@ -2178,12 +2258,14 @@
     $('voz-audio').src = urlDe(r.blob);
     $('voz-previa').classList.remove('oculto');
     $('voz-salvar').disabled = false;
+    Rascunho.mudou(0); // v17
   }
   $('voz-regravar').onclick = () => $('voz-mic').click();
 
   function renderFotosVoz() {
     listasVisor['voz-fotos'] = Voz.fotos.map(f => ({ chave: 'n:' + f.id, blob: f.blob, arquivoId: '' }));
     $('voz-fotos').innerHTML = Voz.fotos.map(f => miniatura(f.blob, 'n:' + f.id)).join('') || '<small class="dica">Nenhuma foto.</small>';
+    Rascunho.mudou(); // v17
   }
   $('voz-fotos').addEventListener('click', (e) => {
     const chave = toqueNaMiniatura(e, 'voz-fotos');
@@ -2201,32 +2283,30 @@
     const agora = Date.now();
     const gps = Voz.gps || {};
     const l = {
-      id: novoId(), origem: 'voz', status: 'aguardando_ia', dataHora: agora, criadoEm: agora, alteradoEm: agora,
+      id: Voz.token || novoId(), origem: 'voz', status: 'aguardando_ia', dataHora: agora, criadoEm: agora, alteradoEm: agora, // v17: o id é o do rascunho
       descricao: '', itens: [], valorTotal: null, categoria: '', meioPagamento: '', banco: '', titular: '', estabelecimento: '',
       lat: gps.lat != null ? gps.lat : null, lng: gps.lng != null ? gps.lng : null, precisao: gps.precisao != null ? gps.precisao : null,
       sync: 'pendente', versaoBase: 0
     };
     $('voz-salvar').disabled = true;
     try {
-      await Banco.gravar('lancamentos', l);
-      await Banco.gravar('arquivos', {
+      // v17: tudo junto, numa gravação só (ou tudo, ou nada), gravada de verdade no celular
+      const ops = [['lancamentos', l], ['arquivos', {
         id: novoId(), lancamentoId: l.id, tipo: 'audio', mime: Voz.audio.type || 'audio/webm', blob: Voz.audio,
         tamanho: Voz.audio.size, duracao: Voz.duracao, criadoEm: agora, enviado: false
-      });
-      for (const f of Voz.fotos) {
-        await Banco.gravar('arquivos', {
-          id: f.id, lancamentoId: l.id, tipo: 'foto', mime: 'image/jpeg', blob: f.blob,
-          tamanho: f.blob.size, criadoEm: agora, enviado: false
-        });
-      }
+      }]];
+      Voz.fotos.forEach((f, i) => ops.push(['arquivos', {
+        id: f.id, lancamentoId: l.id, tipo: 'foto', mime: 'image/jpeg', blob: f.blob,
+        tamanho: f.blob.size, criadoEm: agora + 1 + i, enviado: false
+      }]));
+      await Banco.gravarJunto(ops);
     } catch (e) {
-      toast('Não foi possível salvar no aparelho: ' + e.message, 5000);
+      erroAoGravar(e);
       $('voz-salvar').disabled = false;
       return;
     }
-    toast(Sync.conexao() === 'wifi'
-      ? 'Áudio salvo. Enviando para a IA…'
-      : 'Áudio salvo no celular. Para enviar à IA, toque nas setas vermelhas lá em cima (no Wi-Fi é automático).', 5000);
+    Rascunho.apagar(); // v17
+    toast('Áudio salvo. A IA preenche o resto sozinha.', 4000); // v17: o envio fica em segundo plano
     concluirEVoltar();
     agendarSync(500);
   };
@@ -2253,6 +2333,7 @@
         : 'QR Code não encontrado nas fotos: a IA vai ler a nota.';
     $('foto-camera-texto').textContent = Foto.fotos.length ? 'Tirar mais uma foto' : 'Tirar foto';
     $('foto-salvar').disabled = !Foto.fotos.length;
+    Rascunho.mudou(); // v17
   }
   async function tirarFotoNota() {
     const titulo = Foto.fotos.length ? `Foto ${Foto.fotos.length + 1} da nota` : 'Foto da nota';
@@ -2270,6 +2351,7 @@
     const token = Foto.token;
     renderFotoNota();
     mostrarTela('foto');
+    Rascunho.comecar(rascunhoFoto()); // v17
     obterLocalizacao().then(pos => { if (Foto.token === token) Foto.gps = pos; });
     // a pessoa escolhe: "Tirar foto" (câmera) ou "Galeria"
   }
@@ -2288,7 +2370,7 @@
     const agora = Date.now();
     const gps = Foto.gps || {};
     const l = {
-      id: novoId(), origem: 'foto', status: 'aguardando_ia', dataHora: agora, criadoEm: agora, alteradoEm: agora,
+      id: Foto.token || novoId(), origem: 'foto', status: 'aguardando_ia', dataHora: agora, criadoEm: agora, alteradoEm: agora, // v17: o id é o do rascunho
       descricao: '', itens: [], valorTotal: null, categoria: '', meioPagamento: '', banco: '', titular: '', estabelecimento: '',
       qrNota: qrDaNota(), fotosNota: Foto.fotos.length,
       lat: gps.lat != null ? gps.lat : null, lng: gps.lng != null ? gps.lng : null, precisao: gps.precisao != null ? gps.precisao : null,
@@ -2296,25 +2378,148 @@
     };
     $('foto-salvar').disabled = true;
     try {
-      await Banco.gravar('lancamentos', l);
-      for (let i = 0; i < Foto.fotos.length; i++) {
-        const f = Foto.fotos[i];
-        await Banco.gravar('arquivos', {
-          id: f.id, lancamentoId: l.id, tipo: 'foto', mime: 'image/jpeg', blob: f.blob,
-          tamanho: f.blob.size, criadoEm: agora + i, enviado: false // a ordem das fotos é a ordem da nota
-        });
-      }
+      // v17: tudo junto, numa gravação só (ou tudo, ou nada), gravada de verdade no celular
+      const ops = [['lancamentos', l]];
+      Foto.fotos.forEach((f, i) => ops.push(['arquivos', {
+        id: f.id, lancamentoId: l.id, tipo: 'foto', mime: 'image/jpeg', blob: f.blob,
+        tamanho: f.blob.size, criadoEm: agora + i, enviado: false // a ordem das fotos é a ordem da nota
+      }]));
+      await Banco.gravarJunto(ops);
     } catch (e) {
-      toast('Não foi possível salvar no aparelho: ' + e.message, 5000);
+      erroAoGravar(e);
       $('foto-salvar').disabled = false;
       return;
     }
-    toast(Sync.conexao() === 'wifi'
-      ? 'Nota salva. Enviando para leitura…'
-      : 'Nota salva no celular. Para enviar, toque nas setas vermelhas lá em cima (no Wi-Fi é automático).', 5000);
+    Rascunho.apagar(); // v17
+    toast('Nota salva. A IA preenche o resto sozinha.', 4000); // v17: o envio fica em segundo plano
     concluirEVoltar();
     agendarSync(500);
   };
+
+  // ------------------------------------------------------------------
+  //  v17: rascunho dos lançamentos (o que está preenchido fica guardado sozinho)
+  // ------------------------------------------------------------------
+  function rascunhoForm() {
+    const id = 'lanc:' + Form.l.id;
+    return {
+      id, tela: 'form',
+      estado: () => {
+        if (!Form.l || 'lanc:' + Form.l.id !== id || !(Form.alterado || Form.fotosNovas.length)) return null;
+        const l = JSON.parse(JSON.stringify(Form.l));
+        Object.assign(l, {
+          dataHora: deInputLocal($('f-data').value), descricao: $('f-desc').value, itens: lerItensForm(), valorTotal: lerValor($('f-valor').value),
+          categoria: $('f-cat').value, meioPagamento: $('f-meio').value, banco: $('f-banco').value, titular: $('f-titular').value,
+          estabelecimento: $('f-estab').value
+        });
+        const nFotos = $('f-fotos').querySelectorAll('.foto').length;
+        const detalhe = [l.descricao.trim() || l.estabelecimento.trim(), l.valorTotal != null ? brl(l.valorTotal) : '',
+          nFotos ? plural(nFotos, '1 foto', '# fotos') : ''].filter(Boolean).join(' · ');
+        return {
+          tipo: 'lanc', titulo: Form.modo === 'novo' ? 'Lançamento não salvo' : 'Alteração não salva', icone: '🧾', detalhe, alvo: { loja: 'lancamentos', id: l.id },
+          dados: { modo: Form.modo, l, removerIds: Form.removerIds.slice(), gps: Form.gps || null, lugarId: Form.lugarId || null, totalAuto: !!Form.totalAuto },
+          arquivos: Form.fotosNovas.map(f => ({ id: f.id, tipo: 'foto', blob: f.blob, qr: f.qr || '' }))
+        };
+      }
+    };
+  }
+  function rascunhoVoz() {
+    const id = 'voz:' + Voz.token;
+    return {
+      id, tela: 'voz',
+      estado: () => {
+        if ('voz:' + Voz.token !== id) return null;
+        let audio = Voz.audio;
+        let duracao = Voz.duracao;
+        if (!audio && Gravador.gravando()) { const p = Gravador.parcial(); if (p) { audio = p.blob; duracao = p.duracao; } }
+        if (!audio && !Voz.fotos.length) return null;
+        const arquivos = Voz.fotos.map(f => ({ id: f.id, tipo: 'foto', blob: f.blob }));
+        if (audio) arquivos.unshift({ id: Voz.audioId, tipo: 'audio', blob: audio, duracao, mime: audio.type || 'audio/webm' });
+        const detalhe = [audio ? 'áudio de ' + fmtDuracao(duracao) : '', Voz.fotos.length ? plural(Voz.fotos.length, '1 foto', '# fotos') : ''].filter(Boolean).join(' · ');
+        return { tipo: 'voz', titulo: 'Lançamento por voz não salvo', icone: '🎤', detalhe, alvo: { loja: 'lancamentos', id: Voz.token }, dados: { gps: Voz.gps || null, token: Voz.token }, arquivos };
+      }
+    };
+  }
+  function rascunhoFoto() {
+    const id = 'foto:' + Foto.token;
+    return {
+      id, tela: 'foto',
+      estado: () => {
+        if ('foto:' + Foto.token !== id || !Foto.fotos.length) return null;
+        return {
+          tipo: 'foto', titulo: 'Nota não salva', icone: '🧾', detalhe: plural(Foto.fotos.length, '1 foto da nota', '# fotos da nota'), alvo: { loja: 'lancamentos', id: Foto.token },
+          dados: { gps: Foto.gps || null, token: Foto.token },
+          arquivos: Foto.fotos.map(f => ({ id: f.id, tipo: 'foto', blob: f.blob, qr: f.qr || '' }))
+        };
+      }
+    };
+  }
+  async function restaurarForm(r) {
+    const d = r.dados || {};
+    Form.modo = d.modo || 'novo';
+    Form.l = d.l;
+    Form.fotosNovas = r.arquivos.filter(a => a.tipo === 'foto').map(a => ({ id: a.id, blob: a.blob, qr: a.qr || '' }));
+    Form.removerIds = d.removerIds || [];
+    Form.gps = d.gps || null;
+    Form.token = novoId();
+    await preencherForm();
+    Form.lugarId = d.lugarId || null;
+    Form.totalAuto = !!d.totalAuto;
+    atualizarSoma(false);
+    Form.alterado = true;
+    mostrarTela('form');
+    Rascunho.comecar(rascunhoForm());
+    Rascunho.faixaRecuperado($('tela-form').querySelector('.conteudo'));
+  }
+  async function restaurarVoz(r) {
+    const d = r.dados || {};
+    abrirVoz();
+    if (telaAtual !== 'voz') return;
+    Voz.token = d.token || Voz.token;
+    Voz.gps = d.gps || null;
+    Voz.fotos = r.arquivos.filter(a => a.tipo === 'foto').map(a => ({ id: a.id, blob: a.blob }));
+    const audio = r.arquivos.find(a => a.tipo === 'audio');
+    if (audio) {
+      Voz.audio = audio.blob;
+      Voz.audioId = audio.id;
+      Voz.duracao = audio.duracao || 1;
+      $('voz-tempo').textContent = `Áudio de ${fmtDuracao(Voz.duracao)} gravado`;
+      $('voz-audio').src = urlDe(audio.blob);
+      $('voz-previa').classList.remove('oculto');
+      $('voz-salvar').disabled = false;
+    }
+    renderFotosVoz();
+    Rascunho.comecar(rascunhoVoz());
+    Rascunho.faixaRecuperado($('tela-voz').querySelector('.conteudo'));
+  }
+  async function restaurarFoto(r) {
+    const d = r.dados || {};
+    await abrirFoto();
+    if (telaAtual !== 'foto') return;
+    Foto.token = d.token || Foto.token;
+    Foto.gps = d.gps || null;
+    Foto.fotos = r.arquivos.filter(a => a.tipo === 'foto').map(a => ({ id: a.id, blob: a.blob, qr: a.qr || '' }));
+    renderFotoNota();
+    Rascunho.comecar(rascunhoFoto());
+    Rascunho.faixaRecuperado($('tela-foto').querySelector('.conteudo'));
+  }
+  /** Continuar um rascunho (cartão da tela inicial). */
+  async function continuarRascunho(id) {
+    const r = await Rascunho.comArquivos(id);
+    if (!r) { toast('Este rascunho não existe mais.'); renderInicio(); return; }
+    if (r.tipo === 'lanc') await restaurarForm(r);
+    else if (r.tipo === 'voz') await restaurarVoz(r);
+    else if (r.tipo === 'foto') await restaurarFoto(r);
+    else await Veiculos.restaurarRascunho(r);
+  }
+  async function descartarRascunho(id) {
+    if (!await confirmar('Descartar o que não foi salvo? O que estava preenchido (e as fotos e os áudios) será apagado.', 'Descartar', 'Cancelar', { perigo: true })) return;
+    await Rascunho.apagar(id);
+    renderInicio();
+  }
+  // cada mudança nos formulários é guardada sozinha (as fotos e os áudios também)
+  ['tela-form', 'tela-voz', 'tela-foto'].forEach((t) => {
+    ['input', 'change', 'click'].forEach(ev => $(t).addEventListener(ev, () => Rascunho.mudou(), true));
+  });
 
   // ------------------------------------------------------------------
   //  Configurações
@@ -2438,6 +2643,13 @@
     }
   });
 
+  /** v17: quanto tempo a tela inicial levou para ficar pronta da última vez (com os dados deste celular). */
+  function textoVelocidade() {
+    if (tempoInicioMs == null) return 'abra a tela inicial para medir';
+    const seg = tempoInicioMs / 1000;
+    const nivel = seg < 0.25 ? 'rápido' : seg < 0.7 ? 'médio' : 'lento';
+    return `tela inicial pronta em ${seg.toFixed(2).replace('.', ',')} s (${nivel})`;
+  }
   async function renderInfo() {
     const p = await Perfil.obter();
     if (!p) return;
@@ -2456,6 +2668,7 @@
       ['Aguardando envio', String(await Sync.pendentes())],
       ['Última sincronização', ultima ? quando(ultima) : 'nunca'],
       ['Armazenamento', armazenamento],
+      ['Velocidade deste celular', textoVelocidade()], // v17: para comparar celulares
       ['Último erro', erro && erro.mensagem ? `${quando(erro.quando)}: ${erro.mensagem}` : 'nenhum']
     ];
     $('cfg-info').innerHTML = itens.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
@@ -2472,10 +2685,9 @@
     const arqs = (await Banco.todos('arquivos')).filter(a => a.blob && !a.remover);
     const enviados = arqs.filter(a => a.enviado);
     const pendentes = arqs.filter(a => !a.enviado && !a.limparAoEnviar);
-    if (!enviados.length && !pendentes.length) {
-      toast(arqs.length
-        ? 'As fotos e os áudios que faltam enviar já vão sair do celular assim que forem enviados.'
-        : 'Não há fotos nem áudios guardados neste celular.', 4500);
+    // v17: sem falar do que ainda não foi enviado (o envio fica em segundo plano)
+    if (!enviados.length) {
+      toast(arqs.length ? 'Não há fotos nem áudios para apagar agora.' : 'Não há fotos nem áudios guardados neste celular.', 4500);
       return;
     }
     const bytes = enviados.reduce((t, a) => t + ((a.blob && a.blob.size) || 0), 0);
@@ -2484,15 +2696,8 @@
     const partes = [];
     if (fotos) partes.push(plural(fotos, '1 foto', '# fotos'));
     if (audios) partes.push(plural(audios, '1 áudio', '# áudios'));
-    let msg = enviados.length
-      ? `Apagar deste celular ${partes.join(' e ')} (${tamanhoTexto(bytes)}) que já ${enviados.length === 1 ? 'está' : 'estão'} no servidor? ` +
-        'Os gastos continuam aqui, e as fotos e os áudios continuam guardados no servidor.'
-      : 'Ainda não há fotos nem áudios enviados para apagar.';
-    if (pendentes.length) {
-      msg += ' ' + plural(pendentes.length,
-        '1 arquivo ainda não foi enviado: ele fica no celular até ser enviado e depois é apagado sozinho.',
-        '# arquivos ainda não foram enviados: eles ficam no celular até serem enviados e depois são apagados sozinhos.');
-    }
+    const msg = `Apagar deste celular ${partes.join(' e ')} (${tamanhoTexto(bytes)}) que já ${enviados.length === 1 ? 'está' : 'estão'} no servidor? ` +
+      'Os gastos continuam aqui, e as fotos e os áudios continuam guardados no servidor.';
     if (!(await confirmar(msg, 'Limpar', 'Cancelar'))) return;
     let liberados = 0;
     for (const a of enviados.concat(pendentes)) {
@@ -2507,9 +2712,7 @@
       }
       await Banco.gravar('arquivos', atual);
     }
-    toast(liberados
-      ? `Pronto: ${tamanhoTexto(liberados)} liberados.` + (pendentes.length ? ' O resto sai depois de enviado.' : '')
-      : 'Pronto: os arquivos saem do celular depois de enviados.', 4500);
+    toast(liberados ? `Pronto: ${tamanhoTexto(liberados)} liberados.` : 'Pronto.', 4500);
     renderInfo();
   };
   $('cfg-sync').onclick = async () => {
@@ -2524,19 +2727,22 @@
     try { await reg.update(); } catch (e) { toast('Sem conexão para verificar.'); return; }
     setTimeout(() => toast(swEsperando || reg.waiting || reg.installing ? 'Nova versão encontrada: veja o aviso na tela inicial.' : 'O app já está na versão mais recente.'), 2500);
   };
+  // v17: antes de sair da conta, remover o app ou trocar de navegador, o que falta vai para o servidor
+  // (no Wi-Fi ou nos dados móveis; só nestes casos). Sem internet nenhuma, nada é apagado.
+  async function enviarAntes(textoEspera) {
+    if (!(await Sync.pendentes({ semLeitura: true }))) return 'ok';
+    if (Sync.conexao() === 'offline') return 'offline';
+    toast(textoEspera || 'Um instante…', 120000);
+    try { return await Sync.enviarTudoAgora(); } finally { $('toast').classList.add('oculto'); }
+  }
   $('cfg-sair').onclick = async () => {
-    const n = await Sync.pendentes();
-    const msg = n > 0
-      ? `${plural(n, 'Há 1 lançamento que ainda não foi enviado', 'Há # lançamentos que ainda não foram enviados')}. Se sair agora, ${plural(n, 'ele será perdido', 'eles serão perdidos')}. ` +
-        'Para enviar antes, toque em "Sincronizar agora".'
-      : 'Sair da sua conta neste celular? Seus lançamentos continuam guardados e aparecem de novo quando você entrar.';
-    if (!await confirmar(msg, n > 0 ? 'Sair mesmo assim' : 'Sair', 'Cancelar')) return;
-    if (Sync.estaRodando()) {
-      toast('Aguarde: terminando a sincronização…', 60000);
-      const limite = Date.now() + 120000;
-      while (Sync.estaRodando() && Date.now() < limite) await new Promise(ok => setTimeout(ok, 300));
-    }
+    if (!await confirmar('Sair da sua conta neste celular? Seus lançamentos continuam guardados e aparecem de novo quando você entrar.', 'Sair', 'Cancelar')) return;
+    const r = await enviarAntes('Saindo da conta…');
+    if (r === 'offline') { await avisar('Para sair da conta agora, ligue o Wi-Fi ou os dados móveis.'); return; }
+    await Sync.esperarParar();
     const p = await Perfil.obter();
+    // o servidor não aceitou algo agora: fica guardado neste celular e volta quando esta conta entrar de novo aqui
+    if (r === 'falhou') await Sync.guardarDaConta(p.contaId);
     try { await Api.chamar('sair', {}, { tempoMs: 8000 }); } catch (e) { /* sem internet: a sessão só deixa de ser usada */ }
     await limparDadosLocais();
     await Perfil.salvar({ aparelhoId: p.aparelhoId, codigo: p.codigo, criadoEm: p.criadoEm, saiuEm: Date.now() });
@@ -2568,26 +2774,17 @@
     mostrarTela('removido', { empilhar: false });
   }
   $('cfg-remover').onclick = async () => {
-    const n = await Sync.pendentes();
-    if (n > 0) {
-      const escolha = await escolher(
-        `${plural(n, 'Há 1 lançamento que ainda não foi enviado', 'Há # lançamentos que ainda não foram enviados')} ao servidor. ` +
-        `Removendo o app sem enviar, ${plural(n, 'ele será perdido', 'eles serão perdidos')}.`,
-        [{ valor: 'enviar', texto: 'Enviar e remover', classe: 'primario' }, { valor: 'remover', texto: 'Remover sem enviar', classe: 'perigo' }, { valor: null, texto: 'Cancelar' }],
-        { importante: true });
-      if (!escolha) return;
-      if (escolha === 'enviar') {
-        if (Sync.conexao() === 'offline') { toast('Sem internet. Conecte o celular para enviar antes de remover.', 4500); return; }
-        toast('Enviando seus lançamentos…', 60000);
-        await esperarSync();
-        await Sync.sincronizar({ manual: true });
-        const faltam = await Sync.pendentes();
-        if (faltam > 0) { toast('Não foi possível enviar tudo. Tente de novo com uma internet melhor.', 5000); return; }
-      }
-    } else if (!await confirmar('Remover o app deste celular? Tudo o que o app guardou aqui (lançamentos, fotos e áudios) será apagado deste celular. ' +
-        'Seus lançamentos continuam guardados no servidor: para voltar, abra o link do app e entre com seu nome e senha.', 'Remover', 'Cancelar')) {
+    const naoSalvos = (await Rascunho.lista()).length; // v17: o que foi preenchido e não foi salvo não vai para o servidor
+    if (!await confirmar('Remover o app deste celular? Tudo o que o app guardou aqui (lançamentos, fotos e áudios) será apagado deste celular. ' +
+        'Seus lançamentos continuam guardados no servidor: para voltar, abra o link do app e entre com seu nome e senha.' +
+        (naoSalvos ? ' Atenção: ' + plural(naoSalvos, 'o lançamento que você começou e não salvou também será apagado.', 'os # lançamentos que você começou e não salvou também serão apagados.') : ''),
+    'Remover', 'Cancelar')) {
       return;
     }
+    // v17: o que falta vai antes para o servidor (no Wi-Fi ou nos dados móveis); sem isso, nada é apagado
+    const r = await enviarAntes('Removendo…');
+    if (r === 'offline') { await avisar('Para remover o app agora, ligue o Wi-Fi ou os dados móveis.'); return; }
+    if (r === 'falhou') { await avisar('Não foi possível falar com o servidor agora. Tente de novo daqui a pouco: nada foi apagado.'); return; }
     await esperarSync();
     await removerApp();
   };
@@ -2598,7 +2795,7 @@
   function agendarSync(atraso = 1500) {
     if (removido) return;
     clearTimeout(agendado);
-    agendado = setTimeout(() => { if (!removido && Sync.conexao() === 'wifi') Sync.sincronizar(); }, atraso);
+    agendado = setTimeout(() => { if (!removido && Sync.automatico()) Sync.sincronizar(); }, atraso);
   }
   function textoLidos(r) {
     const notas = r.notas || 0;
@@ -2608,7 +2805,6 @@
     return `${r.interpretados} lançamentos prontos para revisar. Toque em Revisar.`;
   }
 
-  let ultimoAvisoErro = { msg: '', quando: 0 };
   window.addEventListener('sync-estado', async (ev) => {
     const d = ev.detail;
     if (d.estado === 'sincronizando') {
@@ -2620,8 +2816,9 @@
     if (d.estado === 'concluido') {
       const r = d.resumo;
       const faltam = await Sync.pendentes();
-      if ((d.visivel && !d.silencioso) || !$('sync-rotulo').classList.contains('oculto')) {
-        if (faltam === 0 && !r.erros.length) rotulo('Sincronizado', 'verde', 2500);
+      // v17: em segundo plano não aparece nada; só quem tocou nas setas vê "Sincronizado"
+      if ((d.manual && !d.silencioso) || !$('sync-rotulo').classList.contains('oculto')) {
+        if (faltam === 0 && !r.erros.length && d.manual && !d.silencioso) rotulo('Sincronizado', 'verde', 2500);
         else rotulo('');
       }
       if (r.compartilhados && r.compartilhados.length) toast(r.compartilhados.join(' '), 6000);
@@ -2631,7 +2828,7 @@
       else if (r.limite) toast('Limite gratuito da IA atingido. Os áudios e as notas serão lidos mais tarde.', 4500);
       else if (r.iaIndisponivel) toast('IA indisponível agora: ' + r.iaIndisponivel, 4500);
       else if (r.gruposRecusados) toast('Algumas alterações nos grupos não foram aceitas (o grupo mudou em outro celular ou você não participa mais dele).', 5000);
-      else if (r.erros.length) toast('Alguns itens não foram enviados; vou tentar de novo.', 4000);
+      else if (r.erros.length && d.manual && !d.silencioso) toast('Alguns itens não foram enviados; vou tentar de novo.', 4000); // v17: só se a pessoa pediu
       else if (d.manual && telaAtual === 'config') toast('Sincronização concluída.');
       if (naPrincipal()) renderInicio();
       else atualizarIconeSync();
@@ -2657,10 +2854,9 @@
         if (naPrincipal() || telaAtual === 'config') iniciarBoasVindas('sessao');
         return; // nas outras telas, a pessoa termina o que está fazendo; o pedido para entrar aparece ao voltar
       }
-      const repetido = d.mensagem === ultimoAvisoErro.msg && Date.now() - ultimoAvisoErro.quando < 10 * 60 * 1000;
-      if ((d.manual && !d.silencioso) || (d.estado === 'erro' && !repetido)) {
+      // v17: erro da sincronização automática não aparece (fica em Configurações › Informações, "Último erro")
+      if (d.manual && !d.silencioso) {
         toast(d.mensagem, 5000);
-        ultimoAvisoErro = { msg: d.mensagem, quando: Date.now() };
       }
       if (naPrincipal()) renderInicio();
       else atualizarIconeSync();
@@ -2682,7 +2878,7 @@
   setInterval(async () => {
     if (removido || document.visibilityState !== 'visible') return;
     buscarPedidos(); // organizador: pedidos de senha (no máximo 1 consulta por minuto)
-    if (Sync.conexao() !== 'wifi' || Sync.estaRodando()) return;
+    if (!Sync.automatico() || Sync.estaRodando()) return;
     const p = await Perfil.obter();
     if (!p || !p.token) return;
     const n = await Sync.pendentes();
@@ -2737,16 +2933,12 @@
   // ------------------------------------------------------------------
   //  Instalação e atualização do app
   // ------------------------------------------------------------------
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    promptInstalacao = e;
+  // v17: o "Instalar" do Chrome e o "já está instalado" ficam em instalar.js
+  Instalar.aoMudar(() => {
     if (naPrincipal()) renderInicio();
+    if (telaAtual === 'boas-vindas') renderAvisoChromeBoasVindas();
   });
-  window.addEventListener('appinstalled', () => {
-    promptInstalacao = null;
-    toast('App instalado na tela inicial!');
-    if (naPrincipal()) renderInicio();
-  });
+  window.addEventListener('appinstalled', () => toast('App instalado na tela inicial!'));
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -2841,7 +3033,7 @@
     return lista.map((a, k) => {
       if (a.tipo === 'audio') return '';
       const r = rotulos && rotulos[k] ? rotulos[k] : '';
-      return `<div class="mini" data-ver="${esc(a.id)}" role="button" aria-label="Ver a foto">${a.blob ? `<img src="${urlDe(a.blob)}" alt="foto">` : '☁️'}<small>${esc(r || (a.blob ? 'ver' : 'no servidor'))}</small></div>`;
+      return `<div class="mini" data-ver="${esc(a.id)}" role="button" aria-label="Ver a foto">${a.blob ? `<img src="${urlDe(a.blob)}" alt="foto" loading="lazy" decoding="async">` : '☁️'}<small>${esc(r || (a.blob ? 'ver' : 'no servidor'))}</small></div>`;
     }).join('');
   }
   /** V11: sem o "toque no lápis" (só fica o aviso de quando não dá para mudar). */
@@ -2899,6 +3091,7 @@
       if (dados.tipo === 'lanc') r = await htmlVerLancamento(dados.id);
       else if (dados.tipo === 'reg') r = await Veiculos.htmlVer(dados.id);
       else if (dados.tipo === 'gdesp') r = await Grupos.htmlVer(dados.id);
+      else if (dados.tipo === 'fotosVeiculo') r = await Veiculos.htmlFotosVeiculo(dados.id); // v17
     } catch (e) { r = null; }
     if (!r) {
       // não existe mais (excluído no formulário ou em outro celular): volta mais uma tela
@@ -3116,10 +3309,13 @@
     tirarFotos, adicionarFotos, fmtDuracao, urlDe, agendarSync, mostrarTela, voltar, exibirInicio, quandoHistoricoPronto,
     chaveDia, ehDinheiro, normalizarEmail, dialogoCampos, mostrarDica, abrirCamada, fecharCamada,
     // V10
-    lancar, exibirLancamentos, abrirVer, mapaHtml, linhaVer, rodapeVer, fotosVerHtml, textoQtdItem, receberPedidosRespondidos, mostrarAvisosPedidos, listasVisor,
+    lancar, exibirLancamentos, abrirVer, mapaHtml, linhaVer, rodapeVer, fotosVerHtml, textoQtdItem, receberPedidosRespondidos, mostrarAvisosPedidos,
     telaAtual: () => telaAtual,
     folhaFiltro, limitesFiltro, filtroAtivo, botaoFiltrarHtml, avisoFiltroHtml, // V16
-    dadosTela: () => dadosTela
+    dadosTela: () => dadosTela,
+    erroAoGravar, avisar, quando, enviarAntes, // v17
+    // v17: o lugar do aviso "Recuperado do jeito que estava" (rascunho.js)
+    estaInstalado: () => estaInstalado()
   };
 
   // V9: com uma janela aberta (diálogo, menu, foto, câmera ou recorte), a tela de trás não rola

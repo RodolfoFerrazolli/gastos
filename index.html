@@ -113,7 +113,7 @@
       </div>
       <div class="topo-acoes">
         <div class="sync-wrap">
-          <button id="btn-sync" class="botao-icone sync pendente" aria-label="Sincronizar" title="Sincronizar">
+          <button id="btn-sync" class="botao-icone sync neutro" aria-label="Sincronizar" title="Sincronizar">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <path fill="currentColor" d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/>
             </svg>
@@ -216,7 +216,7 @@
       <input type="datetime-local" id="f-data">
 
       <label for="f-desc">Descrição</label>
-      <input id="f-desc" placeholder="Ex.: Almoço no restaurante" autocapitalize="sentences">
+      <input id="f-desc" placeholder="Ex.: Almoço no restaurante" autocapitalize="sentences" maxlength="300">
 
       <label>Itens <small>(opcional: quantidade × preço de cada = valor)</small></label>
       <div id="f-itens"></div>
@@ -333,7 +333,7 @@
         <button class="botao" id="cfg-sync">Sincronizar agora</button>
         <button class="botao" id="cfg-atualizar">Procurar atualização do app</button>
       </div>
-      <p class="dica">No Wi-Fi o app envia tudo sozinho enquanto estiver aberto. Nos dados móveis, toque nas setas no alto da tela inicial.</p>
+      <p class="dica">O app envia tudo sozinho quando o celular estiver no Wi-Fi.</p>
 
       <h3>Lugares</h3>
       <button class="botao" id="cfg-lugares" type="button">📍 Meus lugares</button>
@@ -348,7 +348,8 @@
       <button class="botao" id="cfg-limpar" type="button">🧹 Limpar dados</button>
 
       <h3>Remover o app</h3>
-      <p class="dica">Apaga deste celular tudo o que o app guardou (lançamentos, fotos e áudios). O que já foi enviado continua no servidor: para voltar, abra o link do app e entre com seu nome e senha.</p>
+      <p class="dica">Apaga deste celular tudo o que o app guardou (lançamentos, fotos e áudios). Tudo continua guardado no servidor: para voltar, abra o link do app e entre com seu nome e senha.</p>
+      <p class="dica nota-remover" id="cfg-nota-remover">📌 Para tirar o app do celular, use este botão: ele envia antes o que falta.</p>
       <div class="coluna-botoes">
         <button class="botao perigo" id="cfg-sair">Sair da conta neste celular</button>
         <button class="botao perigo" id="cfg-remover">Remover app</button>
@@ -737,7 +738,9 @@
   <script src="config.js"></script>
   <script src="trava.js"></script>
   <script src="banco.js"></script>
+  <script src="rascunho.js"></script>
   <script src="api.js"></script>
+  <script src="instalar.js"></script>
   <script src="gravador.js"></script>
   <script src="fotos.js"></script>
   <script src="qr.js"></script>

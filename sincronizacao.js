@@ -17,6 +17,7 @@
 // =====================================================================
 const Sync = (() => {
   let rodando = false;
+  let deNovo = null; // v17: pedido que chegou enquanto rodava
 
   // Campos que a pessoa edita no aparelho
   const CAMPOS_EDITAVEIS = ['dataHora', 'descricao', 'itens', 'valorTotal', 'categoria', 'meioPagamento', 'banco',
@@ -48,6 +49,12 @@ const Sync = (() => {
     }
     return 'desconhecida';
   }
+  /** v17: pode sincronizar sozinho? No Wi-Fi, sim. Quando o celular não diz o tipo de internet (iPhone e alguns
+   *  navegadores), também: sem as setas vermelhas, senão nada iria para o servidor. Nos dados móveis, não. */
+  function automatico(tipo) {
+    const t = tipo || conexao();
+    return t === 'wifi' || t === 'desconhecida';
+  }
 
   function avisarSync(estado, extra) {
     window.dispatchEvent(new CustomEvent('sync-estado', { detail: Object.assign({ estado }, extra || {}) }));
@@ -63,7 +70,8 @@ const Sync = (() => {
   }
 
   /** Quantos lançamentos (e veículos e gastos dos veículos) ainda têm algo para enviar (dados, exclusão ou arquivos). */
-  async function pendentes() {
+  async function pendentes(opcoes = {}) {
+    const { semLeitura = false } = opcoes; // v17: sem contar o abastecimento que só espera a leitura da IA (os dados já estão no servidor)
     const lancs = await Banco.todos('lancamentos');
     const arqs = await Banco.todos('arquivos');
     const veics = await Banco.todos('veiculos');
@@ -77,7 +85,7 @@ const Sync = (() => {
     regs.forEach(r => {
       if (saindo.has(r.veiculoId)) { ignorar.add(r.id); return; }
       // abastecimento com áudio ou nota esperando a leitura: é o celular que gravou que manda ler
-      if (r.sync === 'pendente' || r.excluirPendente || (r.status === 'aguardando_ia' && (r.lerVoz || r.lerNota))) ids.add(r.id);
+      if (r.sync === 'pendente' || r.excluirPendente || (!semLeitura && r.status === 'aguardando_ia' && (r.lerVoz || r.lerNota))) ids.add(r.id);
     });
     arqs.forEach(a => {
       if (ignorar.has(a.lancamentoId)) return;
@@ -604,13 +612,19 @@ const Sync = (() => {
    * manual: a pessoa pediu (vale também nos dados móveis).
    * somenteBaixar: só busca as novidades do servidor, sem enviar nada (usado ao entrar na conta fora do Wi-Fi).
    */
-  async function sincronizar({ manual = false, somenteBaixar = false, silencioso = false } = {}) {
-    if (rodando) return { ignorado: 'rodando' };
+  async function sincronizar(opcoes = {}) {
+    const { manual = false, somenteBaixar = false, silencioso = false } = opcoes;
+    if (rodando) {
+      // v17: algo foi salvo (ou a pessoa tocou nas setas) enquanto a sincronização rodava: roda de novo logo depois,
+      // em vez de esperar a próxima verificação (1 minuto)
+      if (!somenteBaixar) deNovo = Object.assign({}, deNovo || {}, opcoes, { manual: manual || !!(deNovo && deNovo.manual) });
+      return { ignorado: 'rodando' };
+    }
     // silencioso (V7, puxar a tela): sem "Sincronizado" nem avisos de erro; só as setas da tela inicial giram
     const avisar = (estado, extra) => avisarSync(estado, Object.assign({ silencioso }, extra || {}));
     const tipo = conexao();
     if (tipo === 'offline') { avisar('offline', { manual }); return { ignorado: 'offline' }; }
-    if (!manual && !somenteBaixar && tipo !== 'wifi') { avisar('aguardando'); return { ignorado: 'sem_wifi' }; }
+    if (!manual && !somenteBaixar && !automatico(tipo)) { avisar('aguardando'); return { ignorado: 'sem_wifi' }; }
     const perfil = await Perfil.obter();
     if (!perfil || !perfil.token) return { ignorado: 'sem_sessao' };
     if (!Api.urlConfigurada()) {
@@ -884,13 +898,113 @@ const Sync = (() => {
       return { erro: e.message, codigo: e.codigo || '' };
     } finally {
       rodando = false;
+      if (deNovo) { const o = deNovo; deNovo = null; setTimeout(() => { sincronizar(o); }, 50); }
     }
+  }
+
+  // ------------------------------------------------------------------
+  //  v17: nada se perde
+  // ------------------------------------------------------------------
+  async function esperarParar(ms = 120000) {
+    const limite = Date.now() + ms;
+    while ((rodando || deNovo) && Date.now() < limite) await new Promise(ok => setTimeout(ok, 200));
+  }
+  /**
+   * v17: envia agora tudo o que ainda só está neste celular, até pelos dados móveis. Só para sair da conta,
+   * remover o app ou trocar de navegador. Devolve 'ok' (nada ficou faltando), 'offline' (sem internet nenhuma)
+   * ou 'falhou' (o servidor não respondeu ou não aceitou algo).
+   */
+  async function enviarTudoAgora() {
+    if (!(await pendentes({ semLeitura: true }))) return 'ok';
+    for (let tentativa = 0; tentativa < 2; tentativa++) {
+      if (conexao() === 'offline') return 'offline';
+      await esperarParar();
+      await sincronizar({ manual: true, silencioso: true });
+      await esperarParar();
+      if (!(await pendentes({ semLeitura: true }))) return 'ok';
+    }
+    return conexao() === 'offline' ? 'offline' : 'falhou';
+  }
+  /** v17: manda só este veículo agora (para compartilhar um veículo que ainda não foi enviado). */
+  async function enviarVeiculo(id) {
+    await esperarParar();
+    const atual = await Banco.obter('veiculos', id);
+    if (!atual || atual.excluirPendente) return false;
+    if (atual.versaoBase) return true; // já está no servidor
+    const enviado = Object.assign({}, atual);
+    const r = await Api.chamar('salvarVeiculo', { veiculo: veiculoParaServidor(enviado) }, { tempoMs: 30000 });
+    await aplicarRespostaVeiculo(enviado, r.veiculo, r.aviso);
+    const depois = await Banco.obter('veiculos', id);
+    return !!(depois && depois.versaoBase);
+  }
+
+  /**
+   * v17: outra pessoa vai entrar neste celular (ou a conta saiu com algo que o servidor não aceitou agora):
+   * o que a conta ainda não enviou fica guardado aqui, separado, e volta quando ela entrar de novo neste celular.
+   */
+  async function guardarDaConta(contaId) {
+    if (!contaId) return 0;
+    const lancs = (await Banco.todos('lancamentos')).filter(l => l.sync === 'pendente' || l.excluirPendente);
+    const veics = (await Banco.todos('veiculos')).filter(v => v.sync === 'pendente' || v.excluirPendente);
+    const regs = (await Banco.todos('registros')).filter(r => r.sync === 'pendente' || r.excluirPendente ||
+      (r.status === 'aguardando_ia' && (r.lerVoz || r.lerNota)));
+    const donos = new Set(lancs.map(l => l.id).concat(veics.map(v => v.id), regs.map(r => r.id)));
+    const arqs = (await Banco.todos('arquivos')).filter(a => donos.has(a.lancamentoId) ||
+      (!a.enviado && !a.remover && a.blob) || (a.remover && a.enviado));
+    // os arquivos guardados vão com o dono (lançamento, gasto ou veículo), mesmo que ele já esteja no servidor
+    for (const a of arqs) {
+      if (donos.has(a.lancamentoId)) continue;
+      donos.add(a.lancamentoId);
+      const l = await Banco.obter('lancamentos', a.lancamentoId);
+      if (l) { lancs.push(l); continue; }
+      const r = await Banco.obter('registros', a.lancamentoId);
+      if (r) { regs.push(r); continue; }
+      const v = await Banco.obter('veiculos', a.lancamentoId);
+      if (v) veics.push(v);
+    }
+    // os gastos guardados precisam do veículo (mesmo que ele já esteja no servidor)
+    const faltaVeic = new Set(regs.map(r => r.veiculoId).filter(id => id && !veics.some(v => v.id === id)));
+    for (const id of faltaVeic) { const v = await Banco.obter('veiculos', id); if (v) veics.push(v); }
+    const st = (await Banco.lerConfig('grupos', null)) || {};
+    const grupos = Object.values(st.objetos || {}).filter(o => o.pendente);
+    const n = lancs.length + veics.length + regs.length + arqs.length + grupos.length;
+    if (!n) return 0;
+    const chave = 'guardados:' + contaId;
+    const antes = (await Banco.lerConfig(chave, null)) || {};
+    const juntar = (velhos, novos) => { const m = new Map((velhos || []).map(o => [o.id, o])); novos.forEach(o => m.set(o.id, o)); return [...m.values()]; };
+    await Banco.gravarConfig(chave, {
+      quando: Date.now(),
+      lancamentos: juntar(antes.lancamentos, lancs), veiculos: juntar(antes.veiculos, veics), registros: juntar(antes.registros, regs),
+      arquivos: juntar(antes.arquivos, arqs), grupos: juntar(antes.grupos, grupos)
+    });
+    return n;
+  }
+  /** v17: a conta entrou de novo neste celular: o que estava guardado volta (e é enviado na sincronização). */
+  async function restaurarDaConta(contaId) {
+    if (!contaId) return 0;
+    const chave = 'guardados:' + contaId;
+    const g = await Banco.lerConfig(chave, null);
+    if (!g) return 0;
+    const ops = [];
+    for (const [loja, lista] of [['veiculos', g.veiculos], ['lancamentos', g.lancamentos], ['registros', g.registros], ['arquivos', g.arquivos]]) {
+      (lista || []).forEach(o => ops.push([loja, o]));
+    }
+    if (ops.length) await Banco.gravarJunto(ops);
+    if ((g.grupos || []).length) {
+      const st = (await Banco.lerConfig('grupos', null)) || {};
+      st.objetos = st.objetos || {};
+      g.grupos.forEach((o) => { const atual = st.objetos[o.id]; if (!atual || (atual.alteradoEm || 0) <= (o.alteradoEm || 0)) st.objetos[o.id] = o; });
+      await Banco.gravarConfig('grupos', st);
+    }
+    await Banco.apagar('config', chave);
+    return ops.length + (g.grupos || []).length;
   }
 
   function primeiroNome(n) { return String(n || '').trim().split(/\s+/)[0]; }
 
   return {
-    sincronizar, conexao, pendentes, apagarLocal, apagarVeiculoLocal, estaRodando: () => rodando, calcularTerceiro,
+    sincronizar, conexao, automatico, pendentes, apagarLocal, apagarVeiculoLocal, estaRodando: () => rodando, calcularTerceiro,
+    enviarTudoAgora, enviarVeiculo, guardarDaConta, restaurarDaConta, esperarParar, // v17: nada se perde
     // usados pelo formulário do abastecimento ("Lançar por voz" e "Ler nota do posto" na hora)
     lerNotaPosto, blobParaBase64, avisosDaLeitura, lerAbastecimento, resumoDaLeitura,
     faltaNoAbastecimento, valoresNaoBatem // V11

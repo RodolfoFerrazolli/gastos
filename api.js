@@ -3,7 +3,7 @@
 // =====================================================================
 // Versão do app (fica aqui, e não no config.js, para o config.js de quem já
 // instalou continuar valendo nas atualizações).
-const VERSAO_DO_APP = '16';
+const VERSAO_DO_APP = '17';
 
 const Api = (() => {
   class ErroRede extends Error {}
@@ -58,7 +58,12 @@ const Api = (() => {
     try {
       j = JSON.parse(texto);
     } catch (e) {
-      throw new ErroServidor('resposta_invalida', 'O servidor não respondeu corretamente. Confira o endereço em config.js e se a implantação está com acesso para "Qualquer pessoa".');
+      // v17: a página de entrar do Google = implantação sem acesso para "Qualquer pessoa" (coisa do organizador).
+      // Outra página (servidor ocupado, cota do dia, erro passageiro do Google) = tenta de novo depois, sem susto.
+      if (/accounts\.google\.com|ServiceLogin|ServiceSignin/i.test(String(texto || ''))) {
+        throw new ErroServidor('resposta_invalida', 'O servidor não respondeu corretamente. Confira o endereço em config.js e se a implantação está com acesso para "Qualquer pessoa".');
+      }
+      throw new ErroRede('O servidor do Google está ocupado agora. Tente de novo daqui a pouco.');
     }
     if (!j.ok) {
       const erro = new ErroServidor(j.erro || 'erro', j.mensagem || 'Erro no servidor.');

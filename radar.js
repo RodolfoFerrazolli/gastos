@@ -15,7 +15,8 @@ const Radar = (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => App().esc(s);
   const brl = (v) => App().brl(v);
-  const fmt = (v, c) => Number(v).toLocaleString('pt-BR', { minimumFractionDigits: c, maximumFractionDigits: c });
+  const NUM_FMT = {}; // formatadores guardados (v17)
+  const fmt = (v, c) => (NUM_FMT[c] || (NUM_FMT[c] = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: c, maximumFractionDigits: c }))).format(Number(v));
   const brl3 = (v) => 'R$ ' + fmt(v, 3);
   const TELAS = ['radar', 'radar-item', 'radar-parecidos'];
   const PERIODOS = [[0, 'Tudo'], [1, 'Último mês'], [2, 'Últimos 2 meses'], [3, 'Últimos 3 meses'], [12, 'Últimos 12 meses']];

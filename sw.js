@@ -2,7 +2,7 @@
 //  SERVICE WORKER — permite abrir o app sem internet.
 //  Ao publicar uma versão nova dos arquivos, aumente o número abaixo.
 // =====================================================================
-const VERSAO = 'gastos-v16';
+const VERSAO = 'gastos-v17';
 // V12: o envio dos pedidos de melhoria continua aqui, mesmo com o app fechado (quando a internet voltar)
 try { importScripts('./config.js', './pedidos-fundo.js'); } catch (e) { /* sem o envio em segundo plano */ }
 const ARQUIVOS = [
@@ -12,7 +12,9 @@ const ARQUIVOS = [
   './config.js',
   './trava.js',
   './banco.js',
+  './rascunho.js', // v17
   './api.js',
+  './instalar.js', // v17
   './gravador.js',
   './fotos.js',
   './qr.js',
@@ -75,15 +77,23 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // o servidor (Apps Script) nunca passa pelo cache
 
-  // config.js: sempre tenta a versão da internet primeiro (para o endereço do servidor valer na hora)
+  // config.js: sempre tenta a versão da internet primeiro (para o endereço do servidor valer na hora).
+  // v17: com sinal fraco a internet pode demorar muito; depois de 2,5 s usa a cópia guardada (e a da internet,
+  // quando chegar, fica guardada para a próxima vez). Sem cópia guardada, espera a internet.
   if (url.pathname.endsWith('/config.js')) {
-    e.respondWith(
-      fetch(req).then(resp => {
+    const daRede = fetch(req).then(resp => {
+      if (resp && resp.ok) {
         const copia = resp.clone();
         caches.open(VERSAO).then(c => c.put(req, copia));
-        return resp;
-      }).catch(() => caches.match(req, { ignoreSearch: true }))
-    );
+      }
+      return resp;
+    });
+    e.waitUntil(daRede.catch(() => {}));
+    e.respondWith(caches.match(req, { ignoreSearch: true }).then((guardada) => {
+      if (!guardada) return daRede;
+      const espera = new Promise(ok => setTimeout(() => ok(guardada), 2500));
+      return Promise.race([daRede.then(r => (r && r.ok ? r : guardada)).catch(() => guardada), espera]);
+    }));
     return;
   }
 

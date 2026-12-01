@@ -7,6 +7,9 @@
 //    verdade (o conteúdo comprido de uma janela) e enquanto ainda há
 //    para onde rolar; no resto, é bloqueado.
 //  O mesmo arquivo vai no app do administrador.
+//  v17: o "ouvinte" do arrastar só fica ligado enquanto a janela está
+//  aberta. Ligado o tempo todo, o Chrome esperava o JavaScript antes de
+//  rolar a tela em TODO arrastar, e a rolagem engasgava.
 // =====================================================================
 const TravaFundo = (() => {
   let ativo = false;
@@ -26,7 +29,7 @@ const TravaFundo = (() => {
   document.addEventListener('touchstart', (e) => {
     if (e.touches && e.touches.length) inicioY = e.touches[0].clientY;
   }, { passive: true, capture: true });
-  document.addEventListener('touchmove', (e) => {
+  function aoArrastar(e) {
     if (!ativo || !e.cancelable) return;
     if (e.touches && e.touches.length > 1) return; // pinça (zoom da foto): fica com quem cuida dela
     const alvo = e.target;
@@ -40,13 +43,16 @@ const TravaFundo = (() => {
       return;
     }
     e.preventDefault();
-  }, { passive: false, capture: true });
+  }
+  const OPCOES_ARRASTAR = { passive: false, capture: true };
 
   function definir(v) {
     v = !!v;
     if (v === ativo) return;
     ativo = v;
     document.documentElement.classList.toggle('fundo-travado', v);
+    if (v) document.addEventListener('touchmove', aoArrastar, OPCOES_ARRASTAR);
+    else document.removeEventListener('touchmove', aoArrastar, OPCOES_ARRASTAR);
   }
   /** Fica olhando os elementos: testar() diz se há alguma janela aberta. */
   function vigiar(testar, elementos) {

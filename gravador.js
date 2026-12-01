@@ -69,6 +69,11 @@ const Gravador = (() => {
 
   const segundos = () => (rec ? Math.floor((Date.now() - inicio) / 1000) : 0);
   const gravando = () => !!rec && rec.state === 'recording';
+  /** v17: o que já foi gravado até agora (vai para o rascunho, caso o app seja fechado no meio da gravação). */
+  function parcial() {
+    if (!rec || !partes.length) return null;
+    return { blob: new Blob(partes, { type: rec.mimeType || 'audio/webm' }), duracao: Math.max(1, segundos()) };
+  }
 
-  return { suportado, iniciar, parar, cancelar, segundos, gravando };
+  return { suportado, iniciar, parar, cancelar, segundos, gravando, parcial };
 })();

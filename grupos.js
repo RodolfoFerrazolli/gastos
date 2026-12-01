@@ -43,10 +43,6 @@ const Grupos = (() => {
     const p = String(d || '').split('-');
     return p.length === 3 ? `${p[2]}/${p[1]}` : '';
   }
-  function dataLonga(d) {
-    const p = String(d || '').split('-');
-    return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : '';
-  }
   function novoId(prefixo) {
     return prefixo + Date.now().toString(36).padStart(9, '0') + Math.random().toString(36).slice(2, 8);
   }
@@ -61,31 +57,44 @@ const Grupos = (() => {
     return st;
   }
   async function guardar(st) { await Banco.gravarConfig('grupos', st); }
+  // v17: uma mudança de cada vez. Antes, duas gravações ao mesmo tempo (ex.: salvar uma despesa enquanto a
+  // sincronização guardava a resposta do servidor) podiam apagar uma a outra.
+  let filaGravacao = Promise.resolve();
+  /** fn(st) muda o estado lido agora; se devolver outro estado, é ele que fica guardado. */
+  function mudar(fn) {
+    const tarefa = filaGravacao.then(async () => {
+      const st = await ler();
+      const novo = await fn(st);
+      await guardar(novo || st);
+    });
+    filaGravacao = tarefa.catch(() => { /* o erro vai para quem chamou */ });
+    return tarefa;
+  }
 
   /** Grava uma alteração (fica "na fila" até a próxima sincronização). */
   async function alterar(obj) {
-    const st = await ler();
-    const ant = st.objetos[obj.id];
-    obj.alteradoEm = Math.max(Date.now(), ((ant && ant.alteradoEm) || 0) + 1);
-    obj.pendente = true;
-    obj.noServidor = !!(ant && ant.noServidor);
-    st.objetos[obj.id] = obj;
-    await guardar(st);
+    await mudar((st) => {
+      const ant = st.objetos[obj.id];
+      obj.alteradoEm = Math.max(Date.now(), ((ant && ant.alteradoEm) || 0) + 1);
+      obj.pendente = true;
+      obj.noServidor = !!(ant && ant.noServidor);
+      st.objetos[obj.id] = obj;
+    });
     App().agendarSync(1500);
     return obj;
   }
   /** Exclui (o que nunca foi para o servidor sai direto do celular). */
   async function excluir(ids) {
-    const st = await ler();
-    ids.forEach((id) => {
-      const o = st.objetos[id];
-      if (!o) return;
-      if (!o.noServidor) { delete st.objetos[id]; return; }
-      o.excluido = true;
-      o.pendente = true;
-      o.alteradoEm = Math.max(Date.now(), (o.alteradoEm || 0) + 1);
+    await mudar((st) => {
+      ids.forEach((id) => {
+        const o = st.objetos[id];
+        if (!o) return;
+        if (!o.noServidor) { delete st.objetos[id]; return; }
+        o.excluido = true;
+        o.pendente = true;
+        o.alteradoEm = Math.max(Date.now(), (o.alteradoEm || 0) + 1);
+      });
     });
-    await guardar(st);
     App().agendarSync(1500);
   }
 
@@ -293,35 +302,35 @@ const Grupos = (() => {
       r = await Api.chamar('sincronizarGrupos', { alteracoes: alts }, { tempoMs: 60000 });
     } catch (e) {
       if (e instanceof Api.ErroServidor && e.codigo === 'acao_desconhecida') {
-        const st = await ler();
-        if (!st.semServidor) { st.semServidor = true; await guardar(st); }
+        await mudar((st) => { st.semServidor = true; });
         return { semServidor: true, recusados: 0 };
       }
       throw e;
     }
     const enviados = new Map(alts.map(a => [a.id, a.alteradoEm]));
     const recusados = new Map((r.recusados || []).map(x => [x.id, x.motivo]));
-    const st = await ler(); // o que mudou enquanto a resposta não vinha continua na fila
-    const novo = {};
-    (r.objetos || []).forEach((o) => {
-      const loc = st.objetos[o.id];
-      if (loc && loc.pendente && enviados.get(o.id) !== loc.alteradoEm) { // mudou aqui depois do envio
-        loc.noServidor = true;
-        if (o.tipo === 'pessoa') ['temApp', 'souEu', 'emailSemConta'].forEach((k) => { loc.dados[k] = o.dados[k]; });
-        if (o.tipo === 'grupo') loc.dados.souDono = o.dados.souDono;
-        novo[o.id] = loc;
-        return;
-      }
-      novo[o.id] = { id: o.id, tipo: o.tipo, grupoId: o.grupoId, dados: o.dados || {}, alteradoEm: Number(o.alteradoEm) || 0, noServidor: true };
-    });
-    // o que está aqui e não veio: excluído ou o grupo saiu da conta (some); na fila e ainda não enviado: fica
-    Object.values(st.objetos).forEach((loc) => {
-      if (novo[loc.id]) return;
-      if (loc.pendente && enviados.get(loc.id) !== loc.alteradoEm) novo[loc.id] = loc;
+    await mudar((st) => { // o que mudou enquanto a resposta não vinha continua na fila
+      const novo = {};
+      (r.objetos || []).forEach((o) => {
+        const loc = st.objetos[o.id];
+        if (loc && loc.pendente && enviados.get(o.id) !== loc.alteradoEm) { // mudou aqui depois do envio
+          loc.noServidor = true;
+          if (o.tipo === 'pessoa') ['temApp', 'souEu', 'emailSemConta'].forEach((k) => { loc.dados[k] = o.dados[k]; });
+          if (o.tipo === 'grupo') loc.dados.souDono = o.dados.souDono;
+          novo[o.id] = loc;
+          return;
+        }
+        novo[o.id] = { id: o.id, tipo: o.tipo, grupoId: o.grupoId, dados: o.dados || {}, alteradoEm: Number(o.alteradoEm) || 0, noServidor: true };
+      });
+      // o que está aqui e não veio: excluído ou o grupo saiu da conta (some); na fila e ainda não enviado: fica
+      Object.values(st.objetos).forEach((loc) => {
+        if (novo[loc.id]) return;
+        if (loc.pendente && enviados.get(loc.id) !== loc.alteradoEm) novo[loc.id] = loc;
+      });
+      return { objetos: novo };
     });
     let nRecusados = 0;
     recusados.forEach((motivo) => { if (motivo !== 'antigo') nRecusados++; });
-    await guardar({ objetos: novo });
     return { recusados: nRecusados, semServidor: false };
   }
 
@@ -414,11 +423,6 @@ const Grupos = (() => {
     const nada = partes.filter(x => x.t === 'nada');
     return `Valor individual entre ${partes.length}` + (meias ? ` · ${plural(meias, '1 meia', '# meias')}` : '') +
       (nada.length === 1 ? ` · ${nomeDe(G, nada[0].p, { curto: true }).replace(' (você)', '')} não paga` : nada.length ? ` · ${nada.length} não pagam` : ''); // V13
-  }
-  function resumoSaldo(c) {
-    if (c.saldo > 0) return `<b class="verde">você recebe ${brl(c2v(c.saldo))}</b>`;
-    if (c.saldo < 0) return `<b class="vermelho">você deve ${brl(c2v(-c.saldo))}</b>`;
-    return 'tudo acertado';
   }
   function aviso(texto) { return `<div class="g-aviso">${texto}</div>`; }
 
@@ -516,15 +520,19 @@ const Grupos = (() => {
     }
     html += lista.map((G) => {
       const C = calcular(G);
-      const meu = G.eu ? C.por[G.eu.id] : null;
+      // v17: os mesmos números de dentro do grupo: "a receber" e "você deve" (os dois, quando tiver os dois)
+      const { receber, dever } = minhasContas(G, C);
       const meta = [plural(G.pessoas.length, '1 pessoa', '# pessoas'), plural(G.despesas.length, '1 despesa', '# despesas')];
       let dir = '';
-      if (meu && meu.saldo > 0) dir = `<span class="valor verde">${brl(c2v(meu.saldo))}</span><small class="g-dir">recebe</small>`;
-      else if (meu && meu.saldo < 0) dir = `<span class="valor vermelho">${brl(c2v(-meu.saldo))}</span><small class="g-dir">deve</small>`;
+      if (receber && dever) {
+        dir = `<span class="g-dir2 verde"><b>${brl(c2v(receber))}</b><br>a receber</span>` +
+          `<span class="g-dir2 deve vermelho"><b>${brl(c2v(dever))}</b><br>você deve</span>`;
+      } else if (receber) dir = `<span class="valor verde">${brl(c2v(receber))}</span><small class="g-dir">a receber</small>`;
+      else if (dever) dir = `<span class="valor vermelho">${brl(c2v(dever))}</span><small class="g-dir">você deve</small>`;
       else dir = `<span class="valor">${brl(c2v(C.total))}</span><small class="g-dir">total</small>`;
       return `<div class="cartao" data-grupo="${esc(G.g.id)}" role="button"><div class="corpo"><div class="desc">👥 ${esc(G.g.dados.nome)}</div>` +
         `<div class="meta">${meta.join(' · ')} · total ${brl(c2v(C.total))}</div></div>` +
-        `<div class="direita">${dir}${G.pendente ? '<span class="selo fila">Na fila</span>' : ''}</div></div>`;
+        `<div class="direita">${dir}</div></div>`;
     }).join('');
     $('gr-lista').innerHTML = html;
     return true;
@@ -609,7 +617,7 @@ const Grupos = (() => {
       (ap ? `<small class="quem">Ninguém pagou ainda · ${esc(dataCurta(d.dados.data))}</small>`
         : `<small>Pago por <b class="em-linha">${esc(nomeDe(G, d.dados.pagoPor))}</b> · ${esc(dataCurta(d.dados.data))}</small>`) +
       `<small>${esc(textoDivisao(G, d))}</small></span>` +
-      `<span class="v">${brl(d.dados.valor)}${ap ? '<span class="selo apagar">⏳ A pagar</span>' : ''}${d.pendente ? '<span class="selo fila">Na fila</span>' : ''}</span></button>`;
+      `<span class="v">${brl(d.dados.valor)}${ap ? '<span class="selo apagar">⏳ A pagar</span>' : ''}</span></button>`;
   }
   function abaDespesas(G) {
     let html = '';
@@ -643,7 +651,7 @@ const Grupos = (() => {
   /** V13: as despesas que ninguém pagou ainda (fora dos saldos). */
   function previstoHtml(G, C) {
     if (!C.aPagar.length) return '';
-    return '<div class="g-prev"><h4>⏳ Previsto, ainda não pago</h4><div class="sub">Fica fora dos saldos e do Acertar até alguém pagar.</div>' +
+    return '<div class="g-prev"><h4>⏳ Previsto, ainda não pago</h4><div class="sub">Fica fora do Acertar (e do que cada um deve ou tem a receber) até alguém pagar.</div>' +
       C.aPagar.map((d) => {
         const partes = d.dados.partes || [];
         const nomes = partes.filter(x => x.t !== 'nada').map(x => nomeDe(G, x.p, { voce: true, curto: true }));
@@ -839,7 +847,7 @@ const Grupos = (() => {
 
   function abaPessoas(G) {
     return G.pessoas.map(p => `<button type="button" class="g-pessoa" data-pessoa="${esc(p.id)}">${avatar(G, p)}<span class="n"><b>${esc(p.dados.nome)}${tags(p)}</b>` +
-      (p.dados.crianca ? '<small>criança até 6 anos</small>' : '') + `</span>${p.pendente ? '<span class="selo fila">Na fila</span>' : ''}<span class="seta" aria-hidden="true">›</span></button>`).join('') +
+      (p.dados.crianca ? '<small>criança até 6 anos</small>' : '') + `</span><span class="seta" aria-hidden="true">›</span></button>`).join('') +
       '<button type="button" class="g-fab" data-acao="nova-pessoa">＋ Adicionar pessoa</button>';
   }
 
@@ -911,18 +919,13 @@ const Grupos = (() => {
     if (r === 'excluir') {
       const ok = await App().confirmar(`Excluir o grupo "${G.g.dados.nome}"? Ele some para todas as pessoas, com as despesas e os pagamentos. Não dá para desfazer.`, 'Excluir o grupo', 'Cancelar');
       if (!ok) return;
-      const st = await ler();
-      const ids = Object.values(st.objetos).filter(o => o.grupoId === G.g.id).map(o => o.id);
-      if (G.g.noServidor) {
-        // vai só a exclusão do grupo (o servidor esconde o resto); o resto sai do celular agora
-        const resto = ids.filter(id => id !== G.g.id);
-        resto.forEach((id) => { delete st.objetos[id]; });
-        await guardar(st);
-        await excluir([G.g.id]);
-      } else {
-        ids.forEach((id) => { delete st.objetos[id]; });
-        await guardar(st);
-      }
+      await mudar((st) => {
+        const ids = Object.values(st.objetos).filter(o => o.grupoId === G.g.id).map(o => o.id);
+        // no servidor: vai só a exclusão do grupo (o servidor esconde o resto); o resto sai do celular agora
+        ids.filter(id => !G.g.noServidor || id !== G.g.id).forEach((id) => { delete st.objetos[id]; });
+        if (!G.g.noServidor) delete st.objetos[G.g.id];
+      });
+      if (G.g.noServidor) await excluir([G.g.id]);
       toast('Grupo excluído.');
       voltar();
       return;
@@ -937,9 +940,9 @@ const Grupos = (() => {
       if (!ok) return;
       await excluir([G.eu.id]);
       // o grupo some daqui na próxima sincronização; até lá, fica escondido
-      const st = await ler();
-      Object.values(st.objetos).filter(o => o.grupoId === G.g.id && o.id !== G.eu.id).forEach((o) => { delete st.objetos[o.id]; });
-      await guardar(st);
+      await mudar((st) => {
+        Object.values(st.objetos).filter(o => o.grupoId === G.g.id && o.id !== G.eu.id).forEach((o) => { delete st.objetos[o.id]; });
+      });
       toast('Você saiu do grupo.');
       voltar();
     }
@@ -1017,7 +1020,7 @@ const Grupos = (() => {
     $('gd-pagou').innerHTML = chips.map(p => `<button type="button" class="${!GD.aPagar && p.id === GD.pagoPor ? 'on' : ''}" data-pagou="${esc(p.id)}">${esc(nomeDe(G, p.id))}</button>`).join('') +
       (!GD.todosChips && G.pessoas.length > CHIPS_VISIVEIS ? `<button type="button" data-acao="mais-chips">+ ${G.pessoas.length - CHIPS_VISIVEIS}</button>` : '') +
       `<button type="button" class="ninguem${GD.aPagar ? ' on' : ''}" data-pagou="__ninguem">⏳ Ninguém ainda</button>`; // V13
-    $('gd-apagar-dica').innerHTML = GD.aPagar ? '<div class="apagar-dica">⏳ Fica como <b>A pagar</b>: aparece na lista do grupo, mas <b>não entra nos Saldos nem no Acertar</b>. ' +
+    $('gd-apagar-dica').innerHTML = GD.aPagar ? '<div class="apagar-dica">⏳ Fica como <b>A pagar</b>: aparece na lista do grupo, mas <b>não entra no Acertar</b> (nem no que cada um deve ou tem a receber). ' +
       'Quando alguém pagar, abra a despesa e toque em <b>✓ Foi pago</b>.</div>' : '';
     $('gd-forma-caixa').classList.toggle('oculto', GD.aPagar || !(G.eu && GD.pagoPor === G.eu.id));
     $('gd-modo').querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b.dataset.modo === GD.modo); });
@@ -1064,7 +1067,7 @@ const Grupos = (() => {
     }
     // a conta embaixo: "7 × R$ 100,00 + 2 × R$ 50,00" e se fecha com o total
     const tot = totalDigitado();
-    const fora = G.pessoas.filter(p => !GD.marcados.has(p.id)).map(p => primeiroNome(p.dados.nome));
+    const fora = G.pessoas.filter(p => !GD.marcados.has(p.id)).map(p => esc(primeiroNome(p.dados.nome))); // v17: com esc (nome vai no innerHTML)
     if (!div.partes.length) {
       $('gd-conta').innerHTML = 'Marque quem participou da despesa.';
     } else if (!tot) {
@@ -1072,7 +1075,7 @@ const Grupos = (() => {
     } else {
       const grupos = {};
       div.partes.filter(x => x.t !== 'nada').forEach((x) => { grupos[x.c] = (grupos[x.c] || 0) + 1; });
-      const naoPagam = div.partes.filter(x => x.t === 'nada').map(x => primeiroNome(G.porId[x.p].dados.nome));
+      const naoPagam = div.partes.filter(x => x.t === 'nada').map(x => esc(primeiroNome(G.porId[x.p].dados.nome)));
       const conta = Object.keys(grupos).map(Number).sort((a, b) => b - a).map(c => `${grupos[c]} × ${brl(c2v(c))}`)
         .concat(naoPagam.length ? [`${naoPagam.length === 1 ? naoPagam[0] + ' não paga' : naoPagam.join(', ') + ' não pagam'} (${brl(0)})`] : []).join(' + ');
       const soma = div.partes.reduce((s, x) => s + x.c, 0);
@@ -1312,7 +1315,7 @@ const Grupos = (() => {
           html: `<div class="cartao g-cartao" data-gdesp="${esc(d.id)}" data-grupo="${esc(G.g.id)}" role="button"><div><div class="desc">${icone(d)} ${esc(d.dados.descricao || 'Despesa')}</div>` +
             (meta ? `<div class="meta">${meta}</div>` : '') +
             `<div class="meta">Sua parte: ${brl(c2v(minha))} · a receber: ${brl(c2v(receber))}</div>${tag}</div>` +
-            `<div class="direita"><span class="valor">${brl(d.dados.valor)}</span>${d.pendente ? '<span class="selo fila">Na fila</span>' : ''}</div></div>`
+            `<div class="direita"><span class="valor">${brl(d.dados.valor)}</span></div></div>`
         });
       });
       G.pagamentos.filter(pg => pg.dados.de === G.eu.id).forEach((pg) => {
@@ -1321,20 +1324,21 @@ const Grupos = (() => {
           resumo: `🤝 Acerto · ${G.g.dados.nome}`,
           html: `<div class="cartao g-cartao" data-gpag="${esc(pg.id)}" data-grupo="${esc(G.g.id)}" role="button"><div><div class="desc">🤝 Acerto · ${esc(G.g.dados.nome)}</div>` +
             `<div class="meta">Pago para ${esc(nomeDe(G, pg.dados.para, { curto: true }))}</div>${tag}</div>` +
-            `<div class="direita"><span class="valor">${brl(pg.dados.valor)}</span>${pg.pendente ? '<span class="selo fila">Na fila</span>' : ''}</div></div>`
+            `<div class="direita"><span class="valor">${brl(pg.dados.valor)}</span></div></div>`
         });
       });
     }
     return itens;
   }
-  /** Saldos de todos os grupos (para a tela inicial e a Lançamentos). */
+  /** O que você tem a receber e o que você deve em todos os grupos (para a tela inicial e a Lançamentos).
+   *  v17: os mesmos números de dentro do grupo ("Você tem a receber" e "Você deve"), não mais a conta líquida. */
   async function saldos() {
     const r = { receber: 0, dever: 0, nomesReceber: [], nomesDever: [], lista: await grupos() };
     r.lista.forEach((G) => {
       if (!G.eu) return;
-      const s = calcular(G).por[G.eu.id].saldo;
-      if (s > 0) { r.receber += s; r.nomesReceber.push(G.g.dados.nome); }
-      if (s < 0) { r.dever -= s; r.nomesDever.push(G.g.dados.nome); }
+      const { receber, dever } = minhasContas(G, calcular(G));
+      if (receber > 0) { r.receber += receber; r.nomesReceber.push(G.g.dados.nome); }
+      if (dever > 0) { r.dever += dever; r.nomesDever.push(G.g.dados.nome); }
     });
     return r;
   }
@@ -1343,7 +1347,7 @@ const Grupos = (() => {
     const n = S.lista.length;
     if (!n) return 'Divida as despesas de uma viagem ou de um grupo';
     const partes = [];
-    if (S.receber) partes.push(`<b class="verde">você recebe ${brl(c2v(S.receber))}</b>`);
+    if (S.receber) partes.push(`<b class="verde">a receber ${brl(c2v(S.receber))}</b>`);
     if (S.dever) partes.push(`<b class="vermelho">você deve ${brl(c2v(S.dever))}</b>`);
     if (!partes.length) partes.push(S.lista.some(G => G.despesas.length) ? 'tudo acertado' : 'nenhuma despesa ainda');
     if (n === 1) {
@@ -1369,7 +1373,7 @@ const Grupos = (() => {
   }
   async function abrirSaldos() {
     const S = await saldos();
-    const com = S.lista.filter(G => G.eu && calcular(G).por[G.eu.id].saldo !== 0);
+    const com = S.lista.filter((G) => { if (!G.eu) return false; const m = minhasContas(G, calcular(G)); return m.receber > 0 || m.dever > 0; });
     if (com.length === 1) { abas[com[0].g.id] = 'acertar'; ir('grupo', { grupoId: com[0].g.id }); return; }
     ir('grupos', {});
   }
@@ -1387,7 +1391,7 @@ const Grupos = (() => {
       G.pessoas.map(p => ({ texto: nomeDe(G, p.id), valor: p.id })).concat([{ texto: 'Cancelar', valor: null }]));
     if (!quem) return;
     await alterar({ id: o.id, tipo: 'despesa', grupoId: o.grupoId, dados: Object.assign({}, o.dados, { aPagar: false, pagoPor: quem }) });
-    toast(G.eu && quem === G.eu.id ? 'Pronto: ela entra nos Saldos e nos seus lançamentos.' : 'Pronto: ela entra nos Saldos e no Acertar.');
+    toast(G.eu && quem === G.eu.id ? 'Pronto: ela entra no Acertar e nos seus lançamentos.' : 'Pronto: ela entra no Acertar.');
     await App().abrirVer({ tipo: 'gdesp', id: o.id, grupoId: o.grupoId }, false);
   }
   /** V13: o menu de segurar a despesa do grupo. */
@@ -1426,7 +1430,7 @@ const Grupos = (() => {
       `<div class="ver-cab"><div><div class="t">${icone(d)} ${esc(d.dados.descricao || 'Despesa')}</div>` +
       (d.dados.aPagar ? `<div class="s">Ninguém pagou ainda · ${esc(dataCurta(d.dados.data))}</div><div class="ver-apagar"><span class="selo apagar">⏳ A pagar</span></div></div>` +
         `<div class="v">${brl(d.dados.valor)}</div></div>` +
-        '<div class="foi-pago-caixa"><p>Ainda não entra nos Saldos nem no Acertar. Quando alguém pagar, toque aqui e escolha quem pagou.</p>' +
+        '<div class="foi-pago-caixa"><p>Ainda não entra no Acertar (nem no que cada um deve ou tem a receber). Quando alguém pagar, toque aqui e escolha quem pagou.</p>' +
         '<button class="botao primario" type="button" id="ver-foi-pago">✓ Foi pago</button></div>'
         : `<div class="s">Pago por ${esc(nomeDe(G, d.dados.pagoPor))} · ${esc(dataCurta(d.dados.data))}</div></div><div class="v">${brl(d.dados.valor)}</div></div>`) +
       '<div class="ver-caixa">' + L('Categoria', d.dados.categoria) + L('Forma de pagamento', d.dados.formaPagamento) +
@@ -1457,19 +1461,11 @@ const Grupos = (() => {
       renderGrupo(id);
     });
     $('tela-grupo').addEventListener('click', (e) => {
-      const el = e.target.closest('[data-acao],[data-despesa],[data-pessoa],[data-pagamento],[data-acf],[data-gsaldo],[data-acdesp],[data-cobrar]');
+      const el = e.target.closest('[data-acao],[data-despesa],[data-pessoa],[data-pagamento],[data-gsaldo],[data-acdesp],[data-cobrar]');
       if (!el) return;
       const grupoId = dadosAtuais().grupoId;
       if (el.dataset.acdesp) { ir('grupo-acerto', { grupoId, despesaId: el.dataset.acdesp }); return; } // V16
       if (el.dataset.cobrar) { cobrar(el.dataset.cobrar); return; } // V16 (aba desligada)
-      if (el.dataset.acf) { // V13: filtro do Acertar
-        const F = filtroAc(grupoId);
-        F[el.dataset.acf] = el.dataset.v;
-        const x = el.closest('.ac-chips');
-        const rol = x ? x.scrollLeft : 0;
-        renderGrupo(grupoId).then(() => { const c = document.querySelector('#gx-corpo .ac-chips'); if (c) c.scrollLeft = rol; });
-        return;
-      }
       if (el.dataset.gsaldo) { grupo(grupoId).then((G) => { if (G) folhaPessoa(G, el.dataset.gsaldo); }); return; } // V15
       if (el.dataset.despesa) { App().abrirVer({ tipo: 'gdesp', id: el.dataset.despesa, grupoId }); return; } // V10
       if (el.dataset.pessoa) { ir('grupo-pessoa', { grupoId, pessoaId: el.dataset.pessoa }); return; }
@@ -1516,6 +1512,6 @@ const Grupos = (() => {
     ehTela, mostrar, podeSair, aoSincronizar, ir, abrirLista, abrirDoLancamento, abrirSaldos, abaAtual,
     paraInicio, resumoInicio, cartaoLancamentos, sincronizar, pendentes, htmlVer, foiPago, paraSegurar, // V13
     // usados nos testes
-    _dividir: dividir, _calcular: calcular, _transferencias: transferencias, _minhasContas: minhasContas
+    _dividir: dividir, _calcular: calcular, _transferencias: transferencias, _minhasContas: minhasContas, _alterar: alterar // v17: teste da fila de gravação
   };
 })();
