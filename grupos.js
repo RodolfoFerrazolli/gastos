@@ -17,8 +17,16 @@ const Grupos = (() => {
   const App = () => window.App;
   const U = () => Veiculos._util; // valor "de calculadora" e calendário (veiculos.js)
 
-  const TELAS = ['grupos', 'grupo', 'grupo-despesa', 'grupo-pessoa', 'grupo-relatorio'];
-  const ABAS = [['despesas', 'Despesas'], ['saldos', 'Saldos'], ['acertar', 'Acertar'], ['pessoas', 'Pessoas']];
+  const TELAS = ['grupos', 'grupo', 'grupo-despesa', 'grupo-pessoa', 'grupo-relatorio', 'grupo-acerto'];
+  // V16: abas Despesas, Acertar (por despesa) e Pessoas. A antiga "Saldos" saiu; a "Cobrar" está pronta, mas desligada por enquanto.
+  const COBRAR_ATIVO = false;
+  const ABAS = [['despesas', 'Despesas'], ['acertar', 'Acertar']].concat(COBRAR_ATIVO ? [['cobrar', 'Cobrar']] : []).concat([['pessoas', 'Pessoas']]);
+  const DESC_ABA = {
+    despesas: 'Cadastre aqui o que foi pago (hotel, passeios…), quem pagou e quem participa.',
+    acertar: 'Escolha uma despesa e marque quem já pagou a parte dele.',
+    cobrar: 'Quanto cada pessoa ainda falta pagar, somando todas as despesas.',
+    pessoas: 'Quem está no grupo. Cadastre aqui as pessoas da viagem.'
+  };
   const CORES = ['#2f6fb0', '#7a5cc7', '#d9822b', '#2a9d8f', '#c0392b', '#5fb3a8', '#8a6d3b', '#b04a8a', '#6b7785', '#4a6a8a',
     '#3f8f4f', '#a0522d', '#5d6fd6', '#c2185b', '#00897b', '#7b6f2a'];
   const ICONES = { 'Alimentação': '🍽️', 'Transporte': '✈️', 'Hospedagem': '🏨', 'Combustível': '⛽', 'Passeios': '🚙', 'Compras': '🛍️' };
@@ -134,7 +142,7 @@ const Grupos = (() => {
     Object.values(por).forEach((c) => { c.saldo = c.pagou - c.parte + c.pagos - c.recebidos; });
     const totalAPagar = aPagar.reduce((s, d) => s + v2c(d.dados.valor), 0);
     const A = acertoDireto(G); // V15: cada um paga direto para quem pagou a despesa
-    return { total, por, transf: A.transf, acertos: A.acertos, aPagar, totalAPagar };
+    return { total, por, transf: A.transf, acertos: A.acertos, itens: A.itens, aPagar, totalAPagar };
   }
   /**
    * V15: o acerto direto. Cada um paga para quem pagou a despesa; entre duas pessoas, uma conta desconta a outra (um Pix só).
@@ -146,6 +154,7 @@ const Grupos = (() => {
   function acertoDireto(G) {
     const porData = (a, b) => String(a.dados.data || '').localeCompare(String(b.dados.data || '')) || (a.id < b.id ? -1 : 1);
     const despesas = G.despesas.filter(d => !d.dados.aPagar && G.porId[d.dados.pagoPor]).slice().sort(porData);
+    const itens = []; // V16: cada parte de cada despesa (quem deve, para quem, quanto falta e os pagamentos que a pagaram)
     const par = {};
     const contas = (a, b) => par[a + '|' + b] || (par[a + '|' + b] = { itens: [], excesso: 0 });
     despesas.forEach((d) => {
@@ -153,20 +162,26 @@ const Grupos = (() => {
       (d.dados.partes || []).forEach((x) => {
         const c = v2c(x.v);
         if (x.p === quem || c <= 0 || !G.porId[x.p]) return;
-        contas(x.p, quem).itens.push({ d, c, resto: c });
+        const it = { d, c, resto: c, de: x.p, para: quem, pgs: [] };
+        contas(x.p, quem).itens.push(it);
+        itens.push(it);
       });
     });
     const acertos = {};
-    G.pagamentos.slice().sort(porData).forEach((pg) => {
+    // V16: o pagamento marcado numa despesa (Acertar → despesa) paga primeiro aquela despesa; os outros (antigos), das mais antigas para as mais novas
+    const ordemPg = G.pagamentos.slice().sort(porData);
+    ordemPg.filter(pg => pg.dados.despesaId).concat(ordemPg.filter(pg => !pg.dados.despesaId)).forEach((pg) => {
       if (!G.porId[pg.dados.de] || !G.porId[pg.dados.para]) { acertos[pg.id] = []; return; }
       const k = contas(pg.dados.de, pg.dados.para);
       let v = v2c(pg.dados.valor);
       const usados = [];
-      for (const it of k.itens) {
+      const fila = pg.dados.despesaId ? k.itens.filter(it => it.d.id === pg.dados.despesaId).concat(k.itens.filter(it => it.d.id !== pg.dados.despesaId)) : k.itens;
+      for (const it of fila) {
         if (!v) break;
         if (!it.resto) continue;
         const q = Math.min(v, it.resto);
         usados.push({ d: it.d, c: q, antes: it.resto, total: it.c });
+        it.pgs.push({ pg, c: q });
         it.resto -= q;
         v -= q;
       }
@@ -212,7 +227,7 @@ const Grupos = (() => {
     const ordem = {};
     G.pessoas.forEach((p, i) => { ordem[p.id] = i; });
     transf.sort((x, y) => (ordem[x.de] - ordem[y.de]) || (y.v - x.v) || (ordem[x.para] - ordem[y.para]));
-    return { transf, acertos };
+    return { transf, acertos, itens };
   }
   /** O menor número de pagamentos para acertar: quem mais deve paga para quem mais tem a receber. */
   function transferencias(G, por) {
@@ -326,6 +341,7 @@ const Grupos = (() => {
       case 'grupo-despesa': return prepararDespesa(dados);
       case 'grupo-pessoa': return prepararPessoa(dados);
       case 'grupo-relatorio': return renderRelatorio(dados.grupoId);
+      case 'grupo-acerto': return renderAcerto(dados); // V16
       default: return false;
     }
   }
@@ -359,7 +375,7 @@ const Grupos = (() => {
   }
   async function aoSincronizar() {
     const tela = App().telaAtual();
-    if (!['grupos', 'grupo', 'grupo-relatorio'].includes(tela) || navegando || document.querySelector('#dialogo .fundo-dialogo')) return;
+    if (!['grupos', 'grupo', 'grupo-relatorio', 'grupo-acerto'].includes(tela) || navegando || document.querySelector('#dialogo .fundo-dialogo')) return;
     const y = window.scrollY;
     if (!(await preparar(tela, App().dadosTela() || {}))) { history.back(); return; }
     if (App().telaAtual() === tela) window.scrollTo(0, y);
@@ -547,22 +563,21 @@ const Grupos = (() => {
     const G = await grupo(grupoId);
     if (!G) return false;
     const C = calcular(G);
-    const aba = abas[grupoId] || 'despesas';
+    if (!ABAS.some(([k]) => k === abas[grupoId])) abas[grupoId] = 'despesas'; // V16: a antiga aba Saldos saiu
+    const aba = abas[grupoId];
     $('gx-titulo').textContent = G.g.dados.nome;
     $('gx-sub').textContent = `${plural(G.pessoas.length, '1 pessoa', '# pessoas')} · ${plural(G.despesas.length, '1 despesa', '# despesas')}`;
     // resumo: total, a sua parte, o que você pagou e o seu saldo
     let resumo = '';
     if (G.eu) {
       const m = C.por[G.eu.id];
-      const recebidos = m.recebidos;
-      let saldo;
-      if (m.saldo > 0) {
-        saldo = `<button type="button" class="g-saldo recebe clic" data-acao="quem-falta"><span>Você tem a receber${recebidos ? `<span class="mais">já recebeu ${brl(c2v(recebidos))}</span>` : ''}</span><span>${brl(c2v(m.saldo))} ›</span></button>`;
-      } else if (m.saldo < 0) {
-        saldo = `<button type="button" class="g-saldo deve clic" data-acao="quem-falta"><span>Você deve${m.pagos ? `<span class="mais">já pagou ${brl(c2v(m.pagos))}</span>` : ''}</span><span>${brl(c2v(-m.saldo))} ›</span></button>`;
-      } else {
-        saldo = `<div class="g-saldo ok"><span>${G.despesas.length ? 'Você está quite com o grupo' : 'Nenhuma despesa ainda'}</span><span>✓</span></div>`;
-      }
+      // V16: "Você tem a receber" e "Você deve" separados (somando o que falta em cada despesa)
+      const { receber, dever } = minhasContas(G, C);
+      let saldo = '';
+      if (receber) saldo += `<button type="button" class="g-saldo recebe clic" data-acao="a-receber"><span>Você tem a receber</span><span>${brl(c2v(receber))} ›</span></button>`;
+      if (dever) saldo += `<button type="button" class="g-saldo deve clic" data-acao="a-pagar"><span>Você deve</span><span>${brl(c2v(dever))} ›</span></button>`;
+      saldo = saldo ? `<div class="g-saldo2">${saldo}</div>`
+        : `<div class="g-saldo ok"><span>${G.despesas.length ? 'Você está quite com o grupo' : 'Nenhuma despesa ainda'}</span><span>✓</span></div>`;
       resumo = '<div class="g-resumo"><div class="linha3">' +
         `<div><small>Total do grupo</small><b>${brl(c2v(C.total))}</b></div>` +
         `<div><small>Sua parte</small><b>${brl(c2v(m.parte))}</b></div>` +
@@ -574,7 +589,9 @@ const Grupos = (() => {
     if (st.semServidor) resumo = aviso('O servidor ainda não foi atualizado para os grupos: por enquanto, o grupo fica só neste celular.') + resumo;
     $('gx-resumo').innerHTML = resumo;
     $('gx-abas').innerHTML = ABAS.map(([k, n]) => `<button type="button" role="tab" class="${k === aba ? 'on' : ''}" aria-selected="${k === aba}" data-aba="${k}">${n}</button>`).join('');
-    $('gx-corpo').innerHTML = ({ despesas: abaDespesas, saldos: abaSaldos, acertar: abaAcertar, pessoas: abaPessoas })[aba](G, C);
+    $('gx-abas').style.gridTemplateColumns = `repeat(${ABAS.length}, 1fr)`;
+    $('gx-abas-desc').textContent = DESC_ABA[aba] || ''; // V16: o que é cada aba (sempre visível, pequeno)
+    $('gx-corpo').innerHTML = ({ despesas: abaDespesas, saldos: abaSaldos, acertar: abaAcertar, cobrar: abaCobrar, pessoas: abaPessoas })[aba](G, C);
     return true;
   }
 
@@ -638,71 +655,186 @@ const Grupos = (() => {
       }).join('') + '</div>';
   }
 
-  // V13: filtro do Acertar (por grupo): pessoa ('' = todos), lado (deve | recebe | dois) e mostrar (falta | pagos | tudo)
-  const filtrosAc = {};
-  function filtroAc(grupoId) { return filtrosAc[grupoId] || (filtrosAc[grupoId] = { pessoa: '', lado: 'deve', mostrar: 'tudo' }); }
+  // ------------------------------------------------------------------
+  //  V16: Acertar por despesa. A lista é a mesma das despesas; tocando numa, marca quem já pagou a parte dele.
+  // ------------------------------------------------------------------
+  /** O que falta em cada despesa: { d, quem (pagou a conta), itens, n, pagos, falta, pago (centavos) } */
+  function statusDespesa(G, C, d) {
+    const its = C.itens.filter(it => it.d.id === d.id);
+    const n = its.length;
+    const pagos = its.filter(it => !it.resto).length;
+    const falta = its.reduce((s2, it) => s2 + it.resto, 0);
+    return { d, its, n, pagos, falta };
+  }
+  function minhasContas(G, C) {
+    if (!G.eu) return { receber: 0, dever: 0 };
+    const eu = G.eu.id;
+    return {
+      receber: C.itens.filter(it => it.para === eu).reduce((s2, it) => s2 + it.resto, 0),
+      dever: C.itens.filter(it => it.de === eu).reduce((s2, it) => s2 + it.resto, 0)
+    };
+  }
+  function cartaoAcerto(G, st) {
+    const d = st.d;
+    const quem = G.eu && d.dados.pagoPor === G.eu.id ? 'você' : nomeDe(G, d.dados.pagoPor, { curto: true });
+    const partes = (d.dados.partes || []).filter(x => v2c(x.v) > 0);
+    const valores = partes.map(x => v2c(x.v));
+    const iguais = valores.length > 1 && valores.every(v => v === valores[0]);
+    let linha;
+    let cls;
+    if (!st.n) { linha = 'Só quem pagou participa'; cls = 'acs-ok'; } else if (!st.falta) { linha = '✓ Todos pagaram'; cls = 'acs-ok'; } else if (!st.pagos) {
+      linha = 'Ninguém pagou ainda'; cls = 'acs-nada';
+    } else { linha = `${st.pagos} de ${st.n} já ${st.pagos === 1 ? 'pagou' : 'pagaram'}`; cls = 'acs-falta'; }
+    const pct = st.n ? Math.round(st.pagos / st.n * 100) : 100;
+    return `<button type="button" class="ac-desp" data-acdesp="${esc(d.id)}"><span class="l1"><span class="ic" aria-hidden="true">${icone(d)}</span>` +
+      `<span class="t"><b>${esc(d.dados.descricao || 'Despesa')}</b><small>Pago por ${esc(quem)} · ${esc(dataCurta(d.dados.data))} · ` +
+      `${plural(partes.length, '1 pessoa', '# pessoas')}${iguais ? ', ' + brl(c2v(valores[0])) + ' cada' : ''}</small></span>` +
+      `<span class="v">${brl(d.dados.valor)}</span></span>` +
+      `<span class="ac-st ${cls}"><span>${linha}</span>${st.falta ? `<span>falta ${brl(c2v(st.falta))}</span>` : ''}</span>` +
+      `<span class="ac-barra" aria-hidden="true"><i style="width:${pct}%"></i></span></button>`;
+  }
   function abaAcertar(G, C) {
-    const F = filtroAc(G.g.id);
-    if (F.pessoa && !G.porId[F.pessoa]) F.pessoa = '';
-    const pagos = G.pagamentos;
-    const faltam = C.transf.reduce((s, t) => s + t.v, 0);
-    // o filtro (só quando há o que acertar)
-    let filtro = '';
-    if (pagos.length + C.transf.length) {
-      const seg = (campo, itens) => `<div class="g-seg ac-seg" data-n="${itens.length}">` + itens.map(([k, t]) =>
-        `<button type="button" data-acf="${campo}" data-v="${k}" class="${F[campo] === k ? 'on' : ''}${campo === 'lado' ? ' ' + k : ''}">${t}</button>`).join('') + '</div>';
-      const pessoas = G.pessoas.filter(p => participa(G, p.id));
-      const eu = F.pessoa && G.eu && F.pessoa === G.eu.id;
-      filtro = '<div class="ac-filtro"><div class="ac-rot">Pessoa</div><div class="ac-chips">' +
-        `<button type="button" data-acf="pessoa" data-v="" class="${F.pessoa ? '' : 'on'}">Todos</button>` +
-        pessoas.map(p => `<button type="button" data-acf="pessoa" data-v="${esc(p.id)}" class="${F.pessoa === p.id ? 'on' : ''}">${esc(nomeDe(G, p.id, { voce: true, curto: true }))}</button>`).join('') + '</div>' +
-        (F.pessoa ? `<div class="ac-rot">${esc(nomeDe(G, F.pessoa, { voce: true, curto: true }))}</div>` +
-          seg('lado', [['deve', eu ? 'Devo' : 'Deve'], ['recebe', eu ? 'Recebo' : 'Recebe'], ['dois', 'Os dois']]) : '') +
-        '<div class="ac-rot">Mostrar</div>' + seg('mostrar', [['falta', 'Falta pagar'], ['pagos', 'Já pagos'], ['tudo', 'Tudo']]) + '</div>';
+    const lista = G.despesas.filter(d => !d.dados.aPagar && G.porId[d.dados.pagoPor]).map(d => statusDespesa(G, C, d));
+    if (!lista.length) {
+      return '<div class="vazio">Nada para acertar ainda.<br>As despesas aparecem aqui depois de cadastradas na aba <b>Despesas</b>.</div>' + previstoHtml(G, C);
     }
-    let html = filtro;
-    if (F.pessoa) {
-      const P = F.pessoa;
-      const eu = G.eu && P === G.eu.id;
-      const nome = esc(nomeDe(G, P, { voce: true, curto: true }));
-      const soma = (lista, campo, v) => lista.filter(x => x[campo] === P).reduce((s, x) => s + v(x), 0);
-      const pagoDe = soma(pagos.map(pg => pg.dados), 'de', x => v2c(x.valor));
-      const pagoPara = soma(pagos.map(pg => pg.dados), 'para', x => v2c(x.valor));
-      const faltaDe = soma(C.transf, 'de', x => x.v);
-      const faltaPara = soma(C.transf, 'para', x => x.v);
-      const linhas = [];
-      if (F.lado !== 'recebe') {
-        const tot = pagoDe + faltaDe;
-        linhas.push(tot ? `<b class="vermelho">${nome} paga ${brl(c2v(tot))}</b> no total` +
-          `<small>${eu ? 'você já pagou' : 'já pagou'} ${brl(c2v(pagoDe))} · falta pagar ${brl(c2v(faltaDe))}</small>` : `<b>${nome} não paga nada</b>`);
+    // primeiro as que falta pagar (as que menos pagaram no alto); as já acertadas no fim
+    const ordem = (x) => (x.falta ? (x.n ? x.pagos / x.n : 1) : 2);
+    lista.sort((a, b) => ordem(a) - ordem(b) || String(b.d.dados.data).localeCompare(String(a.d.dados.data)));
+    return lista.map(st => cartaoAcerto(G, st)).join('') + previstoHtml(G, C) +
+      '<button type="button" class="g-fab" data-acao="relatorio">📊 Ver o relatório do grupo</button>';
+  }
+
+  // ---- Tela da despesa no Acertar: cada pessoa com a parte dela e "Marcar pago" ----
+  async function renderAcerto(dados) {
+    const G = await grupo(dados.grupoId);
+    const d = G && G.despesas.find(x => x.id === dados.despesaId);
+    if (!d || d.dados.aPagar) return false;
+    const C = calcular(G);
+    const st = statusDespesa(G, C, d);
+    const eu = (id) => G.eu && G.eu.id === id;
+    $('ga-sub').textContent = G.g.dados.nome;
+    const partes = (d.dados.partes || []).filter(x => v2c(x.v) > 0);
+    let h = '<p class="g-abas-desc ga-dica">Toque em <b>Marcar pago</b> quando a pessoa pagar a parte dela para quem pagou a conta.</p>';
+    h += `<div class="ac-topo"><div class="l1"><span class="ic" aria-hidden="true">${icone(d)}</span><div class="t"><b class="n">${esc(d.dados.descricao || 'Despesa')}</b>` +
+      `<small>Pago por ${esc(eu(d.dados.pagoPor) ? 'você' : nomeDe(G, d.dados.pagoPor, { curto: true }))} em ${esc(dataCurta(d.dados.data))} · ` +
+      `${plural(partes.length, '1 pessoa', '# pessoas')}</small></div><span class="tot">${brl(d.dados.valor)}</span></div>` +
+      (st.n ? `<div class="ac-st ${st.falta ? (st.pagos ? 'acs-falta' : 'acs-nada') : 'acs-ok'}"><span>${st.falta ? `${st.pagos} de ${st.n} já ${st.pagos === 1 ? 'pagou' : 'pagaram'}` : '✓ Todos pagaram'}</span>` +
+        `${st.falta ? `<span>falta ${brl(c2v(st.falta))}</span>` : ''}</div><div class="ac-barra" aria-hidden="true"><i style="width:${Math.round(st.pagos / st.n * 100)}%"></i></div>` : '') + '</div>';
+    const linhas = partes.map((x) => {
+      const p = G.porId[x.p] || { id: x.p, dados: { nome: '?' } };
+      const nome = eu(x.p) ? 'Você' : nomeDe(G, x.p, { curto: false });
+      const parte = `<small><span class="vv">Parte: ${brl(c2v(v2c(x.v)))}</span></small>`;
+      if (x.p === d.dados.pagoPor) {
+        return `<div class="ac-p quem">${avatar(G, p)}<span class="n"><b>${esc(nome)}</b>${parte}<small>Pagou a conta, ${eu(x.p) ? 'sua' : 'a'} parte já está paga</small></span></div>`;
       }
-      if (F.lado !== 'deve') {
-        const tot = pagoPara + faltaPara;
-        linhas.push(tot ? `<b class="verde">${nome} recebe ${brl(c2v(tot))}</b> no total` +
-          `<small>${eu ? 'você já recebeu' : 'já recebeu'} ${brl(c2v(pagoPara))} · falta receber ${brl(c2v(faltaPara))}</small>` : `<b>${nome} não tem nada a receber</b>`);
+      const it = st.its.find(i => i.de === x.p);
+      if (!it) return '';
+      const pago = !it.resto;
+      const parcial = it.resto && it.resto < it.c;
+      const pg = it.pgs.length ? it.pgs[it.pgs.length - 1].pg : null;
+      const sub = pago ? `Pagou${pg && pg.dados.data ? ' em ' + dataCurta(pg.dados.data) : ''}${pg && pg.dados.marcadoPor ? ' (marcado por ' + primeiroNome(pg.dados.marcadoPor) + ')' : ''}`
+        : parcial ? `Já pagou ${brl(c2v(it.c - it.resto))} · falta ${brl(c2v(it.resto))}` : 'Ainda não pagou';
+      return `<div class="ac-p">${avatar(G, p)}<span class="n"><b>${esc(nome)}</b>${parte}<small${pago ? ' class="ok"' : ''}>${esc(sub)}</small></span>` +
+        `<button type="button" class="ac-tg${pago ? ' on' : ''}" data-actg="${esc(x.p)}" aria-pressed="${pago}">${pago ? '✓ Pagou' : 'Marcar pago'}</button></div>`;
+    }).join('');
+    h += `<div class="ac-pes">${linhas}</div>`;
+    if (st.falta) h += '<div class="ac-rodape"><button type="button" class="botao" data-acao="todos-pagos">✓ Marcar todos como pagos</button></div>';
+    $('ga-conteudo').innerHTML = h;
+    return true;
+  }
+  /** Marca (ou desmarca) que a pessoa pagou a parte dela nesta despesa. */
+  async function alternarPago(pessoaId, todos) {
+    const dados = dadosAtuais();
+    const G = await grupo(dados.grupoId);
+    const d = G && G.despesas.find(x => x.id === dados.despesaId);
+    if (!d) return;
+    const C = calcular(G);
+    const st = statusDespesa(G, C, d);
+    const alvo = todos ? st.its.filter(it => it.resto) : st.its.filter(it => it.de === pessoaId);
+    if (!alvo.length) return;
+    const perfil = await Perfil.obter();
+    const desc = d.dados.descricao || 'Despesa';
+    if (!todos && !alvo[0].resto) { // desmarcar: tira os pagamentos marcados nesta despesa
+      const it = alvo[0];
+      const nesta = it.pgs.filter(x => x.pg.dados.despesaId === d.id).map(x => x.pg);
+      if (!nesta.length) {
+        toast('Esta parte foi paga num acerto antigo (de várias despesas juntas). Não dá para desmarcar aqui.', 5000);
+        return;
       }
-      html += `<div class="ac-res">${linhas.join('<hr>')}</div>`;
+      const nome = nomeDe(G, it.de, { voce: true, curto: true });
+      const ok = await App().confirmar(`Desmarcar o pagamento de ${nome} em “${desc}”?`, 'Desmarcar', 'Cancelar');
+      if (!ok) return;
+      await excluir(nesta.map(x => x.id));
+      toast('Desmarcado.');
     } else {
-      html += '<div class="g-resumo apertado"><div class="linha3">' +
-        `<div><small>Pagamentos</small><b>${pagos.length + C.transf.length}</b></div>` +
-        `<div><small>Já pagos</small><b class="verde">${pagos.length}</b></div>` +
-        `<div><small>Faltam</small><b class="${faltam ? 'vermelho' : 'verde'}">${brl(c2v(faltam))}</b></div></div></div>`;
+      if (todos) {
+        const ok = await App().confirmar(`Marcar que todos pagaram a parte deles em “${desc}”?`, 'Marcar todos', 'Cancelar');
+        if (!ok) return;
+      }
+      for (const it of alvo) {
+        await alterar({ id: novoId('a'), tipo: 'pagamento', grupoId: G.g.id, dados: { de: it.de, para: it.para, valor: c2v(it.resto), data: hoje(),
+          marcadoPor: (perfil && perfil.nome) || '', despesaId: d.id, origem: origemTexto([{ t: desc, sub: it.resto < it.c ? 'o resto' : '', v: brl(c2v(it.resto)) }]) } });
+      }
+      const euPaguei = G.eu && alvo.some(it => it.de === G.eu.id);
+      toast(euPaguei ? 'Marcado. O que você pagou entra nos seus lançamentos.' : todos ? 'Todos marcados como pagos.' : 'Marcado como pago.');
     }
-    if (!G.despesas.length) return html + '<div class="vazio">Nada para acertar ainda.</div>';
-    const entra = (de, para) => !F.pessoa || (F.lado === 'deve' ? de === F.pessoa : F.lado === 'recebe' ? para === F.pessoa : (de === F.pessoa || para === F.pessoa));
-    const linha = (de, para, v) => `<div class="de">${avatar(G, G.porId[de] || { id: de, dados: { nome: '?' } })}<b>${esc(nomeDe(G, de, { voce: true, curto: true }))}</b>` +
-      `<span class="seta" aria-hidden="true">→</span>${avatar(G, G.porId[para] || { id: para, dados: { nome: '?' } })}<b>${esc(nomeDe(G, para, { voce: true, curto: true }))}</b><span class="v">${brl(c2v(v))}</span></div>`;
-    const listaPagos = F.mostrar === 'falta' ? [] : pagos.filter(pg => entra(pg.dados.de, pg.dados.para));
-    const listaFalta = F.mostrar === 'pagos' ? [] : C.transf.map((t, i) => ({ t, i })).filter(x => entra(x.t.de, x.t.para));
-    const filtrando = F.pessoa || F.mostrar !== 'tudo';
-    html += listaPagos.map(pg => `<button type="button" class="g-pix pago" data-pagamento="${esc(pg.id)}">${linha(pg.dados.de, pg.dados.para, v2c(pg.dados.valor))}` +
-      `<div class="ok">✓ Pago${pg.dados.data ? ' em ' + esc(dataCurta(pg.dados.data)) : ''}${pg.dados.marcadoPor ? ' · marcado por ' + esc(primeiroNome(pg.dados.marcadoPor)) : ''}` +
-      `${pg.pendente ? ' <span class="selo fila">Na fila</span>' : ''}</div>${htmlOrigem('O que foi pago', origemDoPagamento(C, pg))}</button>`).join('');
-    html += listaFalta.map(({ t, i }) => `<div class="g-pix">${linha(t.de, t.para, t.v)}${htmlOrigem('De onde vem', linhasPix(G, t))}` +
-      `<div class="acoes"><button type="button" class="botao pequeno" data-acao="marcar-pago" data-i="${i}">✓ Marcar como pago</button></div></div>`).join('');
-    if (!C.transf.length && !filtrando) html += '<div class="g-ok grande">✓ Tudo acertado: ninguém deve nada.</div>';
-    else if (filtrando && !listaPagos.length && !listaFalta.length) html += '<div class="vazio">Nada aqui com esse filtro.</div>';
-    return html + '<button type="button" class="g-fab" data-acao="relatorio">📊 Ver o relatório do grupo</button>';
+    await renderAcerto(dados);
+  }
+
+  /** V16: "Você tem a receber" / "Você deve": por pessoa, com as despesas. */
+  function folhaMinhas(G, lado) {
+    const C = calcular(G);
+    const eu = G.eu.id;
+    const its = C.itens.filter(it => it.resto && (lado === 'receber' ? it.para === eu : it.de === eu));
+    const porPessoa = {};
+    its.forEach((it) => { const o = lado === 'receber' ? it.de : it.para; (porPessoa[o] = porPessoa[o] || []).push(it); });
+    const tot = its.reduce((s2, it) => s2 + it.resto, 0);
+    let h = `<h3>${lado === 'receber' ? 'Você tem a receber' : 'Você deve'} <span class="${lado === 'receber' ? 'verde' : 'vermelho'}">${brl(c2v(tot))}</span></h3>` +
+      `<p class="sub">${esc(G.g.dados.nome)}</p>`;
+    h += Object.keys(porPessoa).sort((a, b) => porPessoa[b].reduce((s2, i) => s2 + i.resto, 0) - porPessoa[a].reduce((s2, i) => s2 + i.resto, 0)).map((pid) => {
+      const lista = porPessoa[pid];
+      const soma = lista.reduce((s2, i) => s2 + i.resto, 0);
+      return `<div class="gd-para ${lado === 'receber' ? 'recebe' : 'paga'}"><div class="t"><span>${avatar(G, G.porId[pid])} ${lado === 'receber' ? 'De' : 'Para'} ${esc(nomeDe(G, pid, { curto: true }))}</span>` +
+        `<span>${brl(c2v(soma))}</span></div><div class="g-origem">${htmlLinhas(lista.map(it => ({ t: it.d.dados.descricao || 'Despesa', sub: it.resto < it.c ? 'o resto' : '', v: brl(c2v(it.resto)) })))}</div></div>`;
+    }).join('');
+    h += '<p class="g-dica">Para marcar um pagamento, vá em <b>Acertar</b> e toque na despesa.</p>';
+    App().abrirDialogo('<div class="fundo-dialogo folha-fundo" id="gf-fundo"><div class="dialogo g-folha gd-folha" role="dialog" aria-label="' + (lado === 'receber' ? 'Você tem a receber' : 'Você deve') + '">' +
+      '<div class="puxador" aria-hidden="true"></div>' + h +
+      '<div class="botoes"><button class="botao primario" type="button" id="gf-fechar">Fechar</button></div></div></div>', () => { /* só fecha */ }, { fora: true });
+    $('gf-fechar').onclick = () => App().fecharDialogo();
+  }
+
+  // ---- V16: aba Cobrar (pronta, mas desligada: COBRAR_ATIVO) ----
+  function abaCobrar(G, C) {
+    const porPessoa = {};
+    C.itens.filter(it => it.resto).forEach((it) => { (porPessoa[it.de] = porPessoa[it.de] || []).push(it); });
+    const ids = Object.keys(porPessoa);
+    if (!ids.length) return '<div class="g-ok grande">✓ Ninguém deve nada.</div>';
+    const soma = (l) => l.reduce((s2, it) => s2 + it.resto, 0);
+    ids.sort((a, b) => soma(porPessoa[b]) - soma(porPessoa[a]));
+    return ids.map((pid) => {
+      const l = porPessoa[pid];
+      const ehEu = G.eu && pid === G.eu.id;
+      const para = {};
+      l.forEach((it) => { (para[it.para] = para[it.para] || []).push(it); });
+      return `<div class="cb-card${ehEu ? ' eu' : ''}"><div class="l1">${avatar(G, G.porId[pid])}<b>${esc(ehEu ? 'Você' : nomeDe(G, pid, { curto: true }))}</b>` +
+        `<span class="tot">${brl(c2v(soma(l)))}<small>${ehEu ? 'você deve' : 'falta pagar'}</small></span></div>` +
+        Object.keys(para).map(q => `<div class="cb-para"><div class="pr"><span>Para ${esc(G.eu && q === G.eu.id ? 'você' : nomeDe(G, q, { curto: true }))}</span><span>${brl(c2v(soma(para[q])))}</span></div>` +
+          para[q].map(it => `<div class="o-l"><span>${esc(it.d.dados.descricao || 'Despesa')}</span><span>${brl(c2v(it.resto))}</span></div>`).join('') + '</div>').join('') +
+        (ehEu ? '' : `<button type="button" class="botao pequeno" data-cobrar="${esc(pid)}">📲 Cobrar pelo WhatsApp</button>`) + '</div>';
+    }).join('');
+  }
+  async function cobrar(pid) {
+    const G = await grupo(dadosAtuais().grupoId);
+    if (!G) return;
+    const C = calcular(G);
+    const l = C.itens.filter(it => it.resto && it.de === pid);
+    if (!l.length) return;
+    const tot = l.reduce((s2, it) => s2 + it.resto, 0);
+    const msg = `Oi, ${primeiroNome(G.porId[pid].dados.nome)}! Da *${G.g.dados.nome}* ainda falta você pagar ${brl(c2v(tot))}:\n` +
+      l.map(it => `• ${it.d.dados.descricao || 'Despesa'}: ${brl(c2v(it.resto))} (para ${nomeDe(G, it.para, { curto: true })})`).join('\n');
+    window.open('https://wa.me/?text=' + encodeURIComponent(msg), '_blank');
   }
 
   function abaPessoas(G) {
@@ -1325,9 +1457,11 @@ const Grupos = (() => {
       renderGrupo(id);
     });
     $('tela-grupo').addEventListener('click', (e) => {
-      const el = e.target.closest('[data-acao],[data-despesa],[data-pessoa],[data-pagamento],[data-acf],[data-gsaldo]');
+      const el = e.target.closest('[data-acao],[data-despesa],[data-pessoa],[data-pagamento],[data-acf],[data-gsaldo],[data-acdesp],[data-cobrar]');
       if (!el) return;
       const grupoId = dadosAtuais().grupoId;
+      if (el.dataset.acdesp) { ir('grupo-acerto', { grupoId, despesaId: el.dataset.acdesp }); return; } // V16
+      if (el.dataset.cobrar) { cobrar(el.dataset.cobrar); return; } // V16 (aba desligada)
       if (el.dataset.acf) { // V13: filtro do Acertar
         const F = filtroAc(grupoId);
         F[el.dataset.acf] = el.dataset.v;
@@ -1350,6 +1484,7 @@ const Grupos = (() => {
       if (acao === 'nova-pessoa') ir('grupo-pessoa', { grupoId });
       if (acao === 'relatorio') ir('grupo-relatorio', { grupoId });
       if (acao === 'quem-falta') quemFalta();
+      if (acao === 'a-receber' || acao === 'a-pagar') grupo(grupoId).then((G) => { if (G && G.eu) folhaMinhas(G, acao === 'a-receber' ? 'receber' : 'dever'); }); // V16
       if (acao === 'marcar-pago') marcarPago(Number(el.dataset.i));
     });
     $('gd-voltar').onclick = voltar;
@@ -1367,6 +1502,13 @@ const Grupos = (() => {
     $('gp-conteudo').addEventListener('input', () => { if (GP) { GP.alterado = true; $('gp-erro').textContent = ''; } });
     $('gp-conteudo').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') { e.preventDefault(); salvarPessoa(); } });
     $('gl-voltar').onclick = voltar;
+    // V16: a despesa no Acertar
+    $('ga-voltar').onclick = voltar;
+    $('ga-conteudo').addEventListener('click', (e) => {
+      const t = e.target.closest('[data-actg]');
+      if (t) { alternarPago(t.dataset.actg, false); return; }
+      if (e.target.closest('[data-acao="todos-pagos"]')) alternarPago('', true);
+    });
   }
   ligar();
 
@@ -1374,6 +1516,6 @@ const Grupos = (() => {
     ehTela, mostrar, podeSair, aoSincronizar, ir, abrirLista, abrirDoLancamento, abrirSaldos, abaAtual,
     paraInicio, resumoInicio, cartaoLancamentos, sincronizar, pendentes, htmlVer, foiPago, paraSegurar, // V13
     // usados nos testes
-    _dividir: dividir, _calcular: calcular, _transferencias: transferencias
+    _dividir: dividir, _calcular: calcular, _transferencias: transferencias, _minhasContas: minhasContas
   };
 })();

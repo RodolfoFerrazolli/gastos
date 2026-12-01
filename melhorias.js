@@ -61,13 +61,13 @@ const Melhorias = (() => {
     46: 'Exportar planilha do veículo',
     47: 'Grupos (lista)',
     48: 'Grupo: Despesas',
-    49: 'Grupo: Saldos',
+    49: 'Grupo: Saldos (saiu na V16)',
     50: 'Grupo: Acertar',
     51: 'Grupo: Pessoas',
     52: 'Despesa do grupo (nova ou editar)',
     53: 'Pessoa do grupo (adicionar ou editar)',
     54: 'Relatório do grupo',
-    55: 'Quem falta te pagar (grupo)',
+    55: 'Quem falta te pagar (grupo) (saiu na V16)',
     56: 'Menu do "+" dos Lançamentos',
     57: 'Ver lançamento',
     58: 'Ver gasto do veículo',
@@ -77,7 +77,20 @@ const Melhorias = (() => {
     62: 'Relatório: Pneus',
     63: 'Meus lugares',
     64: 'Lugar (editar)',
-    65: 'Marcar o lugar no mapa'
+    65: 'Marcar o lugar no mapa',
+    // V16: as telas que ainda não tinham número
+    66: 'Radar de Preços: Produtos',
+    67: 'Radar de Preços: Combustível',
+    68: 'Radar de Preços: preços de um item',
+    69: 'Radar de Preços: itens parecidos',
+    70: 'Radar de Preços: período ou posto (folha)',
+    71: 'Escolher o posto ou a oficina (folha)',
+    72: 'Filtrar (Lançamentos)',
+    73: 'Filtrar (extrato do veículo)',
+    74: 'Grupo: Acertar uma despesa',
+    75: 'Grupo: Você tem a receber / Você deve',
+    76: 'Grupo: Cobrar (desligada)',
+    77: 'Relatório: Pneus · Informar uma troca antiga'
   };
   const LISTA = { manutencao: 20, seguro: 23, ipva: 26, licenciamento: 28, multa: 30, outros: 32, galeria: 34 };
   const ITEM = { abastecimento: 19, manutencao: 21, seguro: 24, ipva: 27, licenciamento: 29, multa: 31, outros: 33, galeria: 35 };
@@ -85,9 +98,10 @@ const Melhorias = (() => {
     inicio: 1, voz: 3, foto: 4, form: 5, config: 9, 'boas-vindas': 11, senha: 12, whatsapp: 13, removido: 14,
     veiculos: 15, 'veiculo-form': 16, veiculo: 17, 'v-compartilhar': 36,
     lancamentos: 41, 'v-relatorio': 42, 'v-desempenho': 45, 'v-pneus': 62, lugares: 63, lugar: 64,
-    grupos: 47, 'grupo-despesa': 52, 'grupo-pessoa': 53, 'grupo-relatorio': 54
+    grupos: 47, 'grupo-despesa': 52, 'grupo-pessoa': 53, 'grupo-relatorio': 54,
+    'grupo-acerto': 74, 'radar-item': 68, 'radar-parecidos': 69 // V16
   };
-  const ABA_GRUPO = { despesas: 48, saldos: 49, acertar: 50, pessoas: 51 };
+  const ABA_GRUPO = { despesas: 48, saldos: 49, acertar: 50, pessoas: 51, cobrar: 76 };
   // telas em que o ícone não aparece (ainda sem conta)
   const SEM_ICONE = new Set(['boas-vindas', 'senha', 'removido']);
 
@@ -101,6 +115,13 @@ const Melhorias = (() => {
     else if (document.querySelector('.aviso-pedido.triste')) num = 61;
     else if (document.querySelector('.folha-mais') && App().telaAtual() === 'lancamentos') num = 56;
     else if (document.querySelector('.dialogo.exportar')) num = 46; // V8
+    else if (document.querySelector('.dialogo.ff-folha')) num = App().telaAtual() === 'veiculo' ? 73 : 72; // V16
+    else if (document.querySelector('.dialogo.rd-folha')) num = 70; // V16
+    else if (document.querySelector('.dialogo.posto-folha')) num = 71; // V16
+    else if (document.querySelector('.dialogo.gd-folha')) num = 75; // V16
+    else if (document.querySelector('.dialogo.novidades')) num = 10; // V16
+    else if (document.querySelector('.dialogo.calendario')) num = 39; // V16
+    else if (document.querySelector('.dialogo.info-veiculo')) num = 38; // V16
     else if (document.querySelector('.dialogo.g-folha')) num = 55; // V9
     else if (visivel('mapa-lugar')) num = 65; // V12
     else if (visivel('recorte')) num = 7;
@@ -114,6 +135,8 @@ const Melhorias = (() => {
       else if (tela === 'grupo') num = ABA_GRUPO[typeof Grupos !== 'undefined' ? Grupos.abaAtual() : ''] || 48;
       else if (tela === 'v-gastos') num = typeof Relatorio !== 'undefined' && Relatorio.abaAtual() === 'grafico' ? 44 : 43;
       else if (tela === 'ver') num = ({ lanc: 57, reg: 58, gdesp: 59 })[(App().dadosTela() || {}).tipo] || 57; // V10
+      else if (tela === 'radar') num = document.querySelector('#rdr-abas [data-rd-aba="combustivel"].ativa') ? 67 : 66; // V16
+      else if (tela === 'v-pneus' && $('rp-a-salvar')) num = 77; // V16
       else num = TELAS_SIMPLES[tela] || 0;
     }
     return { num, nome: CATALOGO[num] || App().telaAtual() || 'tela' };
@@ -303,8 +326,12 @@ const Melhorias = (() => {
     if (Gravador.gravando()) await pararGravacao();
     const texto = ($('pm-texto').value || '').trim();
     if (!pedido.audio && !texto) { $('pm-erro').textContent = 'Grave um áudio ou escreva o que aconteceu.'; return; }
+    // V16: se o mapa foi usado há pouco, o registro do que aconteceu nele vai junto (ajuda a achar problemas em alguns celulares)
+    let diagMapa = '';
+    try { diagMapa = typeof Lugares !== 'undefined' && Lugares.diagnostico ? Lugares.diagnostico() : ''; } catch (e) { diagMapa = ''; }
     const registro = {
-      id: pedido.id, criadoEm: Date.now(), tela: pedido.tela.num ? String(pedido.tela.num) : '', nomeTela: pedido.tela.nome, texto,
+      id: pedido.id, criadoEm: Date.now(), tela: pedido.tela.num ? String(pedido.tela.num) : '', nomeTela: pedido.tela.nome,
+      texto: diagMapa ? (texto + '\n\n[mapa]\n' + diagMapa).slice(0, 3000) : texto,
       audio: pedido.audio, audioMime: pedido.audio ? (pedido.audio.type || 'audio/webm') : '', duracao: pedido.duracao || 0,
       imagem: pedido.imagem, fotos: pedido.fotos.map((f) => f.blob), versaoApp: typeof VERSAO_DO_APP !== 'undefined' ? VERSAO_DO_APP : '',
       aparelho: await modeloDoCelular()

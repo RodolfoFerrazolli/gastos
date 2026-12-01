@@ -245,10 +245,26 @@ const Lugares = (() => {
   // ------------------------------------------------------------------
   let M = null; // { mapa, resolver, relogio, ultimo }
   function mapaAberto() { return !!M; }
+  // V16: registro do que aconteceu no mapa (vai junto no pedido do 🐞, para achar o problema em celulares mais lentos)
+  const DIAG = [];
+  let diagInicio = 0;
+  function diag(msg) {
+    const t = diagInicio ? ((Date.now() - diagInicio) / 1000).toFixed(1) + 's' : '';
+    DIAG.push(`${t} ${msg}`);
+    if (DIAG.length > 40) DIAG.shift();
+  }
+  function diagnostico() {
+    if (!diagInicio || Date.now() - diagInicio > 60 * 60000) return '';
+    return DIAG.join('\n');
+  }
+
   function fecharMapa(resultado) {
     if (!M) return;
     const { resolver } = M;
     clearTimeout(M.relogio);
+    clearInterval(M.vigia);
+    if (M.obs) { try { M.obs.disconnect(); } catch (e) { /* segue */ } }
+    diag('fechou' + (resultado ? ' (usou o ponto)' : ''));
     try { M.mapa.remove(); } catch (e) { /* já removido */ }
     M = null;
     $('mapa-lugar').classList.add('oculto');
@@ -273,45 +289,114 @@ const Lugares = (() => {
       if (typeof travarZoomDaPagina === 'function') travarZoomDaPagina(true, 'mapa');
       if (App().abrirCamada) App().abrirCamada('mapa');
       const temInicio = lat != null && lng != null;
+      DIAG.length = 0;
+      diagInicio = Date.now();
+      const caixa = $('ml-mapa');
+      diag(`abriu (${caixa.clientWidth}x${caixa.clientHeight}, ${navigator.userAgent.replace(/^.*?\(|\).*$/g, '').slice(0, 60)})`);
       const mapa = L.map('ml-mapa', { zoomControl: false, attributionControl: true }).setView(temInicio ? [lat, lng] : [-15.78, -47.93], temInicio ? 17 : 4);
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
+      const camada = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mapa);
+      let errosTile = 0;
+      camada.on('tileerror', () => { errosTile++; if (errosTile <= 3) diag('erro ao baixar um pedaço do mapa'); });
       mapa.attributionControl.setPrefix(false);
-      M = { mapa, resolver, relogio: null, ultimo: null };
-      mapa.on('movestart', () => { $('ml-end').textContent = '…'; });
+      M = { mapa, resolver, relogio: null, ultimo: null, buscando: false, vigia: null, obs: null };
+      // V16: o texto nunca fica só em "…": mostra as coordenadas na hora e o endereço quando chegar
+      mapa.on('movestart', () => { $('ml-end').textContent = 'Procurando o endereço…'; });
+      mapa.on('move', () => { if (M) M.ultMov = Date.now(); mostrarCoordenadas(); });
       mapa.on('moveend', () => buscarEnderecoDoCentro());
       mapa.on('click', (e) => { if (e && e.latlng) mapa.panTo(e.latlng); }); // V14: tocar no lugar leva o alfinete até lá
-      setTimeout(() => { if (M && M.mapa === mapa) { mapa.invalidateSize(); buscarEnderecoDoCentro(); } }, 120);
+      // V16: em celular mais lento, a tela do mapa termina de abrir depois: o mapa se redesenha quando o tamanho muda
+      const ajustar = (motivo) => {
+        if (!M || M.mapa !== mapa) return;
+        const w = caixa.clientWidth;
+        const h = caixa.clientHeight;
+        if (!w || !h) return;
+        if (M.tam !== w + 'x' + h) { M.tam = w + 'x' + h; diag(`tamanho ${M.tam} (${motivo})`); }
+        mapa.invalidateSize({ pan: false });
+      };
+      [120, 400, 1000, 2500].forEach(ms => setTimeout(() => ajustar(ms + 'ms'), ms));
+      if (typeof ResizeObserver !== 'undefined') { M.obs = new ResizeObserver(() => ajustar('mudou')); M.obs.observe(caixa); }
+      setTimeout(() => { if (M && M.mapa === mapa) buscarEnderecoDoCentro(); }, 150);
+      // vigia: se o endereço ficou para trás (o mapa parou sem avisar), busca de novo
+      M.vigia = setInterval(() => {
+        if (!M || M.mapa !== mapa || M.buscando || Date.now() - (M.ultMov || 0) < 1500) return;
+        const c = mapa.getCenter();
+        if (!M.ultimo || Math.abs(M.ultimo.lat - c.lat) > 1e-6 || Math.abs(M.ultimo.lng - c.lng) > 1e-6) { diag('vigia: buscando de novo'); buscarEnderecoDoCentro(0); }
+      }, 2000);
       if (!temInicio) irParaOndeEstou(true);
     });
   }
   async function irParaOndeEstou(silencioso) {
     if (!M) return;
     if (!silencioso) toast('Buscando a sua localização…', 2000);
+    const t0 = Date.now();
     const pos = await App().obterLocalizacao(12000);
     if (!M) return;
+    diag(pos ? `GPS em ${((Date.now() - t0) / 1000).toFixed(1)}s` : 'GPS não respondeu');
     if (!pos) { if (!silencioso) toast('Não foi possível pegar a localização. Confira se o GPS está ligado.'); return; }
-    M.mapa.setView([pos.lat, pos.lng], 18);
+    M.mapa.setView([pos.lat, pos.lng], 18, { animate: false });
   }
-  function buscarEnderecoDoCentro() {
+  const textoCoord = (c) => `📍 ${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`;
+  function mostrarCoordenadas() {
+    if (!M) return;
+    const mapa = M.mapa;
+    if (mapa.getZoom() < 14) { $('ml-end').textContent = 'Aproxime o mapa do lugar'; return; }
+    $('ml-end').textContent = textoCoord(mapa.getCenter()) + ' · procurando o endereço…';
+  }
+  /** V16: o endereço do ponto pelo serviço do OpenStreetMap (o mesmo do mapa), direto do celular. Plano B. */
+  async function enderecoOSM(lat, lng) {
+    const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const rel = setTimeout(() => { if (ctl) ctl.abort(); }, 8000);
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&accept-language=pt-BR`,
+        { signal: ctl ? ctl.signal : undefined, headers: { Accept: 'application/json' } });
+      if (!r.ok) return '';
+      const j = await r.json();
+      const a = (j && j.address) || {};
+      const rua = [a.road || a.pedestrian || a.footway || '', a.house_number || ''].filter(Boolean).join(', ');
+      const bairro = a.suburb || a.neighbourhood || a.quarter || '';
+      const cidade = a.city || a.town || a.village || a.municipality || '';
+      const uf = (a['ISO3166-2-lvl4'] || '').replace(/^BR-/, '');
+      const t = [rua, bairro, [cidade, uf].filter(Boolean).join(' - ')].filter(Boolean).join(', ');
+      return t || String((j && j.display_name) || '').split(',').slice(0, 4).join(',').trim();
+    } catch (e) {
+      return '';
+    } finally {
+      clearTimeout(rel);
+    }
+  }
+  function buscarEnderecoDoCentro(espera = 650) {
     if (!M) return;
     clearTimeout(M.relogio);
     const mapa = M.mapa;
     M.relogio = setTimeout(async () => {
       if (!M || M.mapa !== mapa) return;
       const c = mapa.getCenter();
-      const coord = `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}`;
+      const coord = textoCoord(c);
       M.ultimo = { lat: c.lat, lng: c.lng, endereco: '' };
+      const atual = () => M && M.mapa === mapa && M.ultimo && M.ultimo.lat === c.lat && M.ultimo.lng === c.lng;
       if (mapa.getZoom() < 14) { $('ml-end').textContent = 'Aproxime o mapa do lugar'; return; }
-      if (Sync.conexao() === 'offline') { $('ml-end').textContent = coord; return; }
+      if (Sync.conexao() === 'offline') { $('ml-end').textContent = coord + ' (sem internet para o endereço)'; return; }
+      $('ml-end').textContent = coord + ' · procurando o endereço…';
+      M.buscando = true;
+      const t0 = Date.now();
+      let end = '';
       try {
-        const r = await Api.chamar('endereco', { lat: c.lat, lng: c.lng }, { tempoMs: 15000 });
-        if (!M || !M.ultimo || M.ultimo.lat !== c.lat) return;
-        M.ultimo.endereco = r.endereco || '';
-        $('ml-end').textContent = r.endereco || coord;
+        const r = await Api.chamar('endereco', { lat: c.lat, lng: c.lng }, { tempoMs: 9000 });
+        end = (r && r.endereco) || '';
+        diag(`endereço pelo servidor em ${((Date.now() - t0) / 1000).toFixed(1)}s${end ? '' : ' (vazio)'}`);
       } catch (e) {
-        if (M && M.ultimo && M.ultimo.lat === c.lat) $('ml-end').textContent = coord;
+        diag(`servidor não deu o endereço em ${((Date.now() - t0) / 1000).toFixed(1)}s: ${String((e && (e.codigo || e.message)) || e).slice(0, 60)}`);
       }
-    }, 650);
+      if (!end && atual()) { // plano B
+        const t1 = Date.now();
+        end = await enderecoOSM(c.lat, c.lng);
+        diag(`endereço pelo OpenStreetMap em ${((Date.now() - t1) / 1000).toFixed(1)}s${end ? '' : ' (não veio)'}`);
+      }
+      if (M && M.mapa === mapa) M.buscando = false;
+      if (!atual()) return;
+      M.ultimo.endereco = end;
+      $('ml-end').textContent = end || coord + ' (endereço não encontrado; dá para usar o ponto assim mesmo)';
+    }, espera);
   }
   function usarCentro() {
     if (!M) return;
@@ -612,6 +697,7 @@ const Lugares = (() => {
     indice, daCategoria, porId, perto, doNome, guardar, marcarPontoDoNome, pontoPeloNome, talvezGuardarPonto,
     escolherNoMapa, mapaAberto, fecharMapa: () => fecharMapa(null), chipsHtml, infoCat, catDeLanc, catDeReg, nomeDoLocal, temPonto,
     enderecoDoLocal, textoDistancia, distancia, dataBR, // V14: o campo do posto/oficina
+    diagnostico, // V16: vai junto no pedido do 🐞
     // usados nos testes
     _normalizar: normalizar, _aprenderPonto: aprenderPonto, _distancia: distancia, _mapaAtual: () => (M ? M.mapa : null)
   };

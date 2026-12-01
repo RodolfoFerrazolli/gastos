@@ -19,7 +19,24 @@ const Radar = (() => {
   const brl3 = (v) => 'R$ ' + fmt(v, 3);
   const TELAS = ['radar', 'radar-item', 'radar-parecidos'];
   const PERIODOS = [[0, 'Tudo'], [1, 'Último mês'], [2, 'Últimos 2 meses'], [3, 'Últimos 3 meses'], [12, 'Últimos 12 meses']];
-  const R = { aba: 'produtos', meses: 0, busca: '', comb: '' }; // fica até fechar o app
+  const R = { aba: 'produtos', meses: 0, busca: '', comb: '' };
+  // V16: os filtros escolhidos (aba, período e combustível) ficam guardados no celular, mesmo fechando o app
+  let filtrosLidos = false;
+  async function lerFiltros() {
+    if (filtrosLidos) return;
+    filtrosLidos = true;
+    try {
+      const f = await Banco.lerConfig('radarFiltros', null);
+      if (f && typeof f === 'object') {
+        if (f.aba === 'produtos' || f.aba === 'combustivel') R.aba = f.aba;
+        if (PERIODOS.some(([m]) => m === Number(f.meses))) R.meses = Number(f.meses);
+        if (typeof f.comb === 'string') R.comb = f.comb;
+      }
+    } catch (e) { /* segue com o padrão */ }
+  }
+  function guardarFiltros() {
+    Banco.gravarConfig('radarFiltros', { aba: R.aba, meses: R.meses, comb: R.comb }).catch(() => { /* não impede o uso */ });
+  }
 
   // ------------------------------------------------------------------
   //  Nomes
@@ -278,6 +295,7 @@ const Radar = (() => {
     if ($('rdr-busca').value !== R.busca) $('rdr-busca').value = R.busca;
   }
   async function renderRadar() {
+    await lerFiltros();
     desenharTopo();
     $('rdr-corpo').innerHTML = R.aba === 'produtos' ? await htmlProdutos() : await htmlCombustivel();
     return true;
@@ -559,6 +577,7 @@ const Radar = (() => {
   // ------------------------------------------------------------------
   function ehTela(n) { return TELAS.includes(n); }
   async function preparar(tela, dados) {
+    await lerFiltros();
     if (tela === 'radar') return renderRadar();
     if (tela === 'radar-item') return renderItem(dados || {});
     if (tela === 'radar-parecidos') return renderParecidos();
@@ -584,6 +603,7 @@ const Radar = (() => {
         const b = e.target.closest('[data-rd-meses]');
         if (!b) return;
         R.meses = Number(b.dataset.rdMeses);
+        guardarFiltros();
         App().fecharDialogo();
         const t = App().telaAtual();
         if (ehTela(t)) await preparar(t, App().dadosTela() || {});
@@ -607,6 +627,7 @@ const Radar = (() => {
       if (!b || b.dataset.rdAba === R.aba) return;
       R.aba = b.dataset.rdAba;
       R.busca = '';
+      guardarFiltros();
       renderRadar();
     });
     $('rdr-corpo').addEventListener('click', (e) => {
@@ -614,7 +635,7 @@ const Radar = (() => {
       if (it) { ir('radar-item', { id: it.dataset.rdItem }); return; }
       if (e.target.closest('[data-rd="parecidos"]')) { ir('radar-parecidos', {}); return; }
       const c = e.target.closest('[data-rd-comb]');
-      if (c) { R.comb = c.dataset.rdComb; renderRadar(); return; }
+      if (c) { R.comb = c.dataset.rdComb; guardarFiltros(); renderRadar(); return; }
       const p = e.target.closest('[data-rd-posto]');
       if (p) folhaPosto(p.dataset.rdPosto);
     });

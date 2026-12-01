@@ -23,6 +23,16 @@
   // Histórico das versões (o mais novo primeiro). Aparece em Configurações > "O que há de novo"
   // e abre sozinho uma vez depois de cada atualização.
   const NOVIDADES = [
+    { titulo: 'Versão 16', itens: [
+      '🔎 <b>Filtrar:</b> em Lançamentos, um botão só, <b>Filtrar</b>, com <b>📅 Personalizado</b> (você digita De e Até). Em <b>Mostrar</b> dá para marcar mais de um (ex.: Lançamentos e Veículos).',
+      '🚗 <b>Filtrar dentro do veículo:</b> só abastecimentos, só manutenções ou só despesas (ou mais de um), por 1, 2, 3 ou 12 meses ou Personalizado. O total passa a ser só do que está filtrado.',
+      '⛽ <b>Galão no abastecimento:</b> ao lado do "Teve desconto?", um galão mostra quanto do tanque você abasteceu (de 0 a 100%). Aparece quando o veículo tem a capacidade do tanque cadastrada.',
+      '🛞 <b>Cada pneu com o seu:</b> ao trocar pneus, escreva a marca, o modelo e a medida de cada um (moto: dianteiro e traseiro). O botão <b>copiar</b> no fim da caixa copia o texto para colar em outra.',
+      '👥 <b>Grupo mais simples:</b> abas Despesas, Acertar e Pessoas, cada uma com uma explicação curtinha. No <b>Acertar</b>, toque numa despesa e marque quem já pagou a parte dele. No alto, <b>Você tem a receber</b> e <b>Você deve</b> aparecem separados.',
+      '📡 <b>Radar de Preços:</b> o filtro que você escolher fica guardado, mesmo fechando o app.',
+      '🔧 <b>Capacidade do tanque:</b> a busca ficou mais esperta. Se a pesquisa na internet não funcionar, a IA dá uma estimativa (avisando para conferir) e mostra o motivo.',
+      '📍 <b>Mapa:</b> as coordenadas aparecem na hora e o endereço vem logo depois (com um segundo jeito de buscar). Em alguns celulares o endereço ficava parado em "…".'
+    ] },
     { titulo: 'Versão 15', itens: [
       '📡 <b>Radar de Preços</b> (na tela inicial): onde você pagou <b>menos</b> em cada item das notas, com o maior, a média, o último e todas as compras. Na aba <b>⛽ Combustível</b>, o preço do litro e os seus postos do mais barato para o mais caro. O botão <b>📅</b> escolhe o período.',
       '🔗 <b>Mesmo produto, nomes diferentes:</b> no Radar, o app mostra os itens que parecem o mesmo produto. Toque em <b>Juntar</b> ou <b>São diferentes</b>. No item também dá para juntar com outro, mudar o nome ou separar.',
@@ -1175,43 +1185,128 @@
   // ------------------------------------------------------------------
   //  V15: filtro do extrato (tela Lançamentos). Fica até limpar ou fechar o app.
   // ------------------------------------------------------------------
-  const EXT = { dias: 0, mostrar: 'tudo' };
-  const EXT_MOSTRAR = { tudo: ['🏷️', 'Tudo'], lancamentos: ['🧾', 'Lançamentos'], veiculos: ['🚗', 'Veículos'], grupos: ['👥', 'Grupos'] };
+  // V16: o filtro do extrato (Lançamentos) e o do veículo usam a mesma folha (App.folhaFiltro).
+  // Período: uma escolha (ou Personalizado, com De e Até digitados). Mostrar: dá para marcar mais de um;
+  // marcando todos (ou nenhum), volta para "Tudo".
+  const EXT = { periodo: 0, de: '', ate: '', tipos: [] };
+  const EXT_TIPOS = [['lancamentos', '🧾', 'Lançamentos', 'lançamentos'], ['veiculos', '🚗', 'Veículos', 'veículos'], ['grupos', '👥', 'Grupos', 'grupos']];
+  const EXT_PERIODOS = [[30, '30 dias'], [60, '60 dias'], [90, '90 dias']];
+  function isoParaBR(iso) { return iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : ''; }
+  /** {desde, ate} (ms) do período: unidade 'dias' ou 'meses'; 'pers' usa de/até (datas iso). */
+  function limitesFiltro(F, unidade = 'dias') {
+    if (!F.periodo) return { desde: 0, ate: 0 };
+    if (F.periodo === 'pers') {
+      const a = F.de ? new Date(F.de + 'T00:00:00').getTime() : 0;
+      const b = F.ate ? new Date(F.ate + 'T23:59:59.999').getTime() : 0;
+      return { desde: a, ate: b };
+    }
+    const d = new Date(); d.setHours(0, 0, 0, 0);
+    if (unidade === 'meses') d.setMonth(d.getMonth() - Number(F.periodo)); else d.setDate(d.getDate() - Number(F.periodo) + 1);
+    return { desde: d.getTime(), ate: 0 };
+  }
+  function filtroAtivo(F) { return !!F.periodo || (F.tipos && F.tipos.length > 0); }
+  function qtdFiltros(F) { return (F.periodo ? 1 : 0) + (F.tipos && F.tipos.length ? 1 : 0); }
+  function juntarE(l) { return l.length < 2 ? (l[0] || '') : l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1]; }
+  /** "lançamentos e veículos, de 01/11/2026 a 30/11/2026" */
+  function textoFiltro(F, tipos, unidade = 'dias') {
+    const partes = [];
+    if (F.tipos && F.tipos.length) partes.push(juntarE(tipos.filter(t => F.tipos.includes(t[0])).map(t => t[3])));
+    if (F.periodo === 'pers') {
+      if (F.de && F.ate) partes.push(`de ${isoParaBR(F.de)} a ${isoParaBR(F.ate)}`);
+      else if (F.de) partes.push(`a partir de ${isoParaBR(F.de)}`);
+      else if (F.ate) partes.push(`até ${isoParaBR(F.ate)}`);
+    } else if (F.periodo) {
+      const n = Number(F.periodo);
+      partes.push(unidade === 'meses' ? (n === 1 ? 'último mês' : `últimos ${n} meses`) : `últimos ${n} dias`);
+    }
+    return partes.join(', ');
+  }
+  function botaoFiltrarHtml(F, dataAttr) {
+    const n = qtdFiltros(F);
+    return `<button type="button" class="bt-filtrar${n ? ' on' : ''}" ${dataAttr}>🔎 Filtrar${n ? `<span class="n">${n}</span>` : ''}</button>`;
+  }
+  function avisoFiltroHtml(F, tipos, unidade, dataLimpar) {
+    return filtroAtivo(F) ? `<div class="ext-aviso"><span>Mostrando só: ${esc(textoFiltro(F, tipos, unidade))}</span><button type="button" ${dataLimpar}>Limpar filtro</button></div>` : '';
+  }
+  /**
+   * Folha "Filtrar". opts: { titulo, estado {periodo, de, ate, tipos[]}, periodos [[valor, texto]], tipos [[chave, emoji, nome, nomeMinusculo]],
+   *   tiposPrimeiro, nota, aoAplicar(estado) }
+   */
+  function folhaFiltro(opts) {
+    const R = { periodo: opts.estado.periodo || 0, de: opts.estado.de || '', ate: opts.estado.ate || '', tipos: (opts.estado.tipos || []).slice() };
+    const txt = { de: isoParaBR(R.de), ate: isoParaBR(R.ate) };
+    const secPeriodo = () => '<div class="folha-sec">Período</div><div class="chips-f">' +
+      opts.periodos.concat([[0, 'Todos'], ['pers', '📅 Personalizado']]).map(([v, t]) =>
+        `<button type="button" class="chip${R.periodo === v ? ' on' : ''}" data-ff-per="${v}">${t}</button>`).join('') + '</div>' +
+      (R.periodo === 'pers' ? '<div class="de-ate">' +
+        `<div><label for="ff-de">De</label><input id="ff-de" inputmode="numeric" autocomplete="off" placeholder="dd/mm/aaaa" maxlength="10" value="${esc(txt.de)}"></div>` +
+        `<div><label for="ff-ate">Até</label><input id="ff-ate" inputmode="numeric" autocomplete="off" placeholder="dd/mm/aaaa" maxlength="10" value="${esc(txt.ate)}"></div></div>` : '');
+    const secTipos = () => '<div class="folha-sec">Mostrar</div><div class="chips-f">' +
+      `<button type="button" class="chip${R.tipos.length ? '' : ' on'}" data-ff-tipo="">Tudo</button>` +
+      opts.tipos.map(([k, em, nome]) => `<button type="button" class="chip${R.tipos.includes(k) ? ' on' : ''}" data-ff-tipo="${k}">${em} ${nome}</button>`).join('') + '</div>' +
+      '<p class="sub ff-dica">Dá para marcar mais de um. Marcando todos, volta para <b>Tudo</b>.</p>';
+    const corpo = () => (opts.tiposPrimeiro ? secTipos() + secPeriodo() : secPeriodo() + secTipos());
+    abrirDialogo('<div class="fundo-dialogo folha-fundo" id="ff-fundo"><div class="dialogo g-folha ff-folha" role="dialog" aria-label="Filtrar">' +
+      `<div class="puxador" aria-hidden="true"></div><h3>${esc(opts.titulo || 'Filtrar')}</h3><div id="ff-chips">${corpo()}</div>` +
+      '<p class="erro" id="ff-erro"></p>' +
+      (opts.nota ? `<p class="sub ext-nota">${esc(opts.nota)}</p>` : '') +
+      '<div class="botoes"><button class="botao" type="button" id="ff-limpar">Limpar</button><button class="botao primario" type="button" id="ff-pronto">Pronto</button></div></div></div>',
+    () => { /* só fecha */ }, { fora: true });
+    const U = () => Veiculos._util;
+    const mascarar = () => ['ff-de', 'ff-ate'].forEach((id) => { const el = $(id); if (el) U().mascaraData(el); });
+    const redesenhar = () => { $('ff-chips').innerHTML = corpo(); mascarar(); };
+    mascarar();
+    $('ff-chips').addEventListener('input', (e) => {
+      if (e.target.id === 'ff-de') txt.de = e.target.value;
+      if (e.target.id === 'ff-ate') txt.ate = e.target.value;
+      $('ff-erro').textContent = '';
+    });
+    $('ff-chips').addEventListener('click', (e) => {
+      const p = e.target.closest('[data-ff-per]');
+      const t = e.target.closest('[data-ff-tipo]');
+      if (p) {
+        const v = p.dataset.ffPer;
+        R.periodo = v === 'pers' ? 'pers' : Number(v);
+        redesenhar();
+        if (R.periodo === 'pers' && !txt.de) setTimeout(() => { const el = $('ff-de'); if (el) el.focus(); }, 60);
+      } else if (t) {
+        const k = t.dataset.ffTipo;
+        if (!k) R.tipos = [];
+        else if (R.tipos.includes(k)) R.tipos = R.tipos.filter(x => x !== k);
+        else R.tipos.push(k);
+        if (R.tipos.length >= opts.tipos.length) R.tipos = []; // marcou todos: volta para "Tudo"
+        redesenhar();
+      }
+    });
+    $('ff-limpar').onclick = () => { fecharDialogo(); opts.aoAplicar({ periodo: 0, de: '', ate: '', tipos: [] }); };
+    $('ff-pronto').onclick = () => {
+      if (R.periodo === 'pers') {
+        const de = txt.de.trim() ? U().lerDataDigitada(txt.de) : '';
+        const ate = txt.ate.trim() ? U().lerDataDigitada(txt.ate) : '';
+        if ((txt.de.trim() && !de) || (txt.ate.trim() && !ate)) { $('ff-erro').textContent = 'Confira a data (dd/mm/aaaa).'; return; }
+        if (!de && !ate) { $('ff-erro').textContent = 'Digite a data de início, a de fim, ou as duas.'; return; }
+        R.de = de; R.ate = ate;
+        if (de && ate && de > ate) { R.de = ate; R.ate = de; }
+      } else { R.de = ''; R.ate = ''; }
+      fecharDialogo();
+      opts.aoAplicar({ periodo: R.periodo, de: R.de, ate: R.ate, tipos: R.tipos.slice() });
+    };
+  }
+
   function filtrarExtrato(itens) {
-    let desde = 0;
-    if (EXT.dias) { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - EXT.dias + 1); desde = d.getTime(); }
-    return itens.filter(x => (!desde || x.quando >= desde) && (EXT.mostrar === 'tudo' || x.fonte === EXT.mostrar));
+    const { desde, ate } = limitesFiltro(EXT, 'dias');
+    return itens.filter(x => (!desde || x.quando >= desde) && (!ate || x.quando <= ate) && (!EXT.tipos.length || EXT.tipos.includes(x.fonte)));
   }
   function desenharFiltrosExtrato() {
-    const m = EXT_MOSTRAR[EXT.mostrar] || EXT_MOSTRAR.tudo;
-    $('ext-filtros').innerHTML = `<button type="button" class="ext-f${EXT.dias ? ' on' : ''}" data-ext="abrir">📅 ${EXT.dias ? EXT.dias + ' dias' : 'Todos os dias'} ▾</button>` +
-      `<button type="button" class="ext-f${EXT.mostrar !== 'tudo' ? ' on' : ''}" data-ext="abrir">${m[0]} ${m[1]} ▾</button>`;
-    const partes = [];
-    if (EXT.mostrar !== 'tudo') partes.push({ lancamentos: 'lançamentos', veiculos: 'veículos', grupos: 'grupos' }[EXT.mostrar]);
-    if (EXT.dias) partes.push(`últimos ${EXT.dias} dias`);
-    $('ext-aviso').innerHTML = partes.length ? `<div class="ext-aviso"><span>Mostrando só: ${esc(partes.join(', '))}</span><button type="button" data-ext="limpar">Limpar filtro</button></div>` : '';
+    $('ext-filtros').innerHTML = botaoFiltrarHtml(EXT, 'data-ext="abrir"');
+    $('ext-aviso').innerHTML = avisoFiltroHtml(EXT, EXT_TIPOS, 'dias', 'data-ext="limpar"');
   }
   function abrirFiltroExtrato() {
-    const R = { dias: EXT.dias, mostrar: EXT.mostrar };
-    const chips = () => '<div class="folha-sec">Período</div><div class="chips-f">' +
-      [[30, '30 dias'], [60, '60 dias'], [90, '90 dias'], [0, 'Todos']].map(([v, t]) => `<button type="button" class="chip${R.dias === v ? ' on' : ''}" data-ext-dias="${v}">${t}</button>`).join('') + '</div>' +
-      '<div class="folha-sec">Mostrar</div><div class="chips-f">' +
-      Object.keys(EXT_MOSTRAR).map(k => `<button type="button" class="chip${R.mostrar === k ? ' on' : ''}" data-ext-mostrar="${k}">${k === 'tudo' ? '' : EXT_MOSTRAR[k][0] + ' '}${EXT_MOSTRAR[k][1]}</button>`).join('') + '</div>';
-    abrirDialogo('<div class="fundo-dialogo folha-fundo" id="ext-fundo"><div class="dialogo g-folha" role="dialog" aria-label="Filtrar o extrato">' +
-      '<div class="puxador" aria-hidden="true"></div><h3>Filtrar o extrato</h3><div id="ext-chips">' + chips() + '</div>' +
-      '<p class="sub ext-nota">Veículos: todos os gastos dos veículos (abastecimentos, manutenções e despesas). Grupos: o que você pagou nos grupos.</p>' +
-      '<div class="botoes"><button class="botao" type="button" id="ext-limpar">Limpar</button><button class="botao primario" type="button" id="ext-pronto">Pronto</button></div></div></div>',
-    () => { /* só fecha */ }, { fora: true });
-    $('ext-chips').addEventListener('click', (e) => {
-      const d = e.target.closest('[data-ext-dias]');
-      const m = e.target.closest('[data-ext-mostrar]');
-      if (d) R.dias = Number(d.dataset.extDias);
-      if (m) R.mostrar = m.dataset.extMostrar;
-      if (d || m) $('ext-chips').innerHTML = chips();
+    folhaFiltro({
+      titulo: 'Filtrar', estado: EXT, periodos: EXT_PERIODOS, tipos: EXT_TIPOS,
+      nota: 'Veículos: todos os gastos dos veículos (abastecimentos, manutenções e despesas). Grupos: o que você pagou nos grupos.',
+      aoAplicar: (F) => { Object.assign(EXT, F); renderInicio(); }
     });
-    const aplicar = (dias, mostrar) => { EXT.dias = dias; EXT.mostrar = mostrar; fecharDialogo(); renderInicio(); };
-    $('ext-limpar').onclick = () => aplicar(0, 'tudo');
-    $('ext-pronto').onclick = () => aplicar(R.dias, R.mostrar);
   }
 
   async function renderInicio() {
@@ -1241,7 +1336,7 @@
     const totalHoje = comValor.filter(x => chaveDia(x.quando) === hoje).reduce((s, x) => s + Number(x.valor), 0);
     const total = comValor.reduce((s, x) => s + Number(x.valor), 0);
     // V15: o extrato da tela Lançamentos pode ser filtrado (a tela inicial continua com tudo)
-    const filtrando = EXT.dias || EXT.mostrar !== 'tudo';
+    const filtrando = filtroAtivo(EXT);
     const itensExt = filtrando ? filtrarExtrato(itens) : itens;
     const comValorExt = itensExt.filter(x => x.valor != null);
     const hojeExt = comValorExt.filter(x => chaveDia(x.quando) === hoje).reduce((s, x) => s + Number(x.valor), 0);
@@ -1474,7 +1569,7 @@
   $('tela-lancamentos').addEventListener('click', (e) => { // V15: filtro do extrato
     const b = e.target.closest('[data-ext]');
     if (!b) return;
-    if (b.dataset.ext === 'limpar') { EXT.dias = 0; EXT.mostrar = 'tudo'; renderInicio(); return; }
+    if (b.dataset.ext === 'limpar') { Object.assign(EXT, { periodo: 0, de: '', ate: '', tipos: [] }); renderInicio(); return; }
     abrirFiltroExtrato();
   });
   $('lc-mais').addEventListener('click', async () => {
@@ -3023,6 +3118,7 @@
     // V10
     lancar, exibirLancamentos, abrirVer, mapaHtml, linhaVer, rodapeVer, fotosVerHtml, textoQtdItem, receberPedidosRespondidos, mostrarAvisosPedidos, listasVisor,
     telaAtual: () => telaAtual,
+    folhaFiltro, limitesFiltro, filtroAtivo, botaoFiltrarHtml, avisoFiltroHtml, // V16
     dadosTela: () => dadosTela
   };
 

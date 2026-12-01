@@ -560,17 +560,19 @@ const Veiculos = (() => {
     const modelo = $('vf-modelo').value.replace(/\s+/g, ' ').trim();
     const ano = $('vf-ano').value.trim();
     const res = $('vf-tanque-res');
-    const chave = chaveBuscaTanque(montadora, modelo, ano);
-    if (!chave) { if (pediu) res.innerHTML = '<div class="cap-res">Preencha a montadora, o modelo e o ano para buscar.</div>'; return; }
+    // V16: basta o que a pessoa escreveu (ex.: "Chevrolet Classic 2014"), mesmo sem todos os campos
+    const texto = [montadora, modelo, /^\d{4}$/.test(ano) ? ano : ''].filter(Boolean).join(' ');
+    const chave = chaveBuscaTanque(montadora, modelo, ano) || (pediu && (modelo || montadora) && texto.length >= 4 ? 'txt|' + texto.toLowerCase() : '');
+    if (!chave) { if (pediu) res.innerHTML = '<div class="cap-res">Escreva pelo menos o modelo (ex.: Classic) para buscar. Com a montadora e o ano, fica mais certo.</div>'; return; }
     if (Sync.conexao() === 'offline') { if (pediu) res.innerHTML = '<div class="cap-res">Sem internet agora. Digite os litros ou busque depois.</div>'; return; }
     VF.tanqueBusca = { chave, res: null };
-    const nome = `${montadora} ${modelo} ${ano}`;
+    const nome = texto;
     res.innerHTML = `<div class="cap-res"><span class="gira-peq" aria-hidden="true"></span> Procurando a capacidade do tanque do ${esc(nome)}…</div>`;
     const b = $('vf-buscar-tanque');
     b.disabled = true;
     let r;
     try {
-      r = await Api.chamar('buscarTanque', { montadora, modelo, ano: Number(ano) }, { tempoMs: 60000 });
+      r = await Api.chamar('buscarTanque', { montadora, modelo, ano: Number(ano) || '', texto, tipo: VF.tipo === 'moto' ? 'moto' : 'carro' }, { tempoMs: 60000 });
     } catch (e) {
       if (VF.tanqueBusca.chave === chave) res.innerHTML = `<div class="cap-res">${esc(e.codigo === 'acao_desconhecida' ? 'O servidor ainda não tem a busca (precisa atualizar o servidor).' : e.message || 'Não foi possível buscar agora.')} Digite os litros, se souber.</div>`;
       return;
@@ -581,7 +583,8 @@ const Veiculos = (() => {
     VF.tanqueBusca.res = r;
     b.textContent = '🔎 Buscar de novo';
     if (!(r.litros > 0)) {
-      res.innerHTML = `<div class="cap-res">Não achei a capacidade do tanque do ${esc(nome)}. Se souber, digite os litros (ela está no manual do carro).</div>`;
+      res.innerHTML = `<div class="cap-res">Não achei a capacidade do tanque do ${esc(nome)}.${r.motivo ? ' <small>' + esc(r.motivo) + '</small>' : ''} ` +
+        'Se souber, digite os litros (ela está no manual do veículo).</div>';
       return;
     }
     const fontes = (r.fontes || []).map(f => `<b>${esc(f)}</b>`);
@@ -589,8 +592,13 @@ const Veiculos = (() => {
     let h = `<div class="cap-res"><div class="cap-top"><b>${fmtNum(r.litros, r.litros % 1 ? 1 : 0)} litros</b> · ${esc(nome)}</div>` +
       (fontes.length ? `<div class="cap-fontes">${fontes.length === 1 ? 'Fonte' : 'Fontes'}: ${listaF}.</div>` : '') +
       (r.nota ? `<div class="cap-fontes">${esc(r.nota)}</div>` : '');
-    h += r.oficial ? `<div class="cap-ok">✓ Está no site oficial da ${esc(montadora)}.</div>`
-      : `<div class="cap-aviso">⚠️ Não achei no site da ${esc(montadora)} (fonte oficial). Se tiver o manual do carro, confira lá.</div>`;
+    if (r.estimativa) { // V16: sem a pesquisa na internet, a IA respondeu com o que sabe
+      h += `<div class="cap-aviso">⚠️ <b>Estimativa da IA, confira.</b> ${esc(r.motivo || 'A pesquisa na internet não funcionou agora.')} ` +
+        'Se tiver o manual, confira lá.</div>';
+    } else {
+      h += r.oficial ? `<div class="cap-ok">✓ Está no site oficial da ${esc(montadora || 'montadora')}.</div>`
+        : `<div class="cap-aviso">⚠️ Não achei no site da ${esc(montadora || 'montadora')} (fonte oficial). Se tiver o manual do carro, confira lá.</div>`;
+    }
     // compara com o maior abastecimento já lançado neste veículo
     if (VF.id) {
       const maior = (await gastosDo(VF.id)).filter(x => x.tipo === 'abastecimento' && x.combustivel !== 'GNV' && Number(x.litros) > 0)
@@ -742,6 +750,45 @@ const Veiculos = (() => {
     });
   }
 
+  // ---- V16: o galão ao lado do "Teve desconto?": quanto do tanque foi abastecido (0 a 100%) ----
+  const GALAO_CORPO = 'M10 16 h30 l14 14 v32 a6 6 0 0 1 -6 6 h-38 a6 6 0 0 1 -6 -6 v-40 a6 6 0 0 1 6 -6 z';
+  function svgGalao() {
+    return '<svg viewBox="0 0 62 72" aria-hidden="true"><defs>' +
+      '<linearGradient id="gl-cor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7b955"/><stop offset="1" stop-color="#e28a12"/></linearGradient>' +
+      '<linearGradient id="gl-cor-cheio" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7ccf98"/><stop offset="1" stop-color="#2f9e62"/></linearGradient>' +
+      `<clipPath id="gl-clip"><path d="${GALAO_CORPO}"/></clipPath></defs>` +
+      '<path d="M14 16 v-7 a4 4 0 0 1 4 -4 h12 a4 4 0 0 1 4 4 v7" fill="none" stroke="#33475b" stroke-width="3.2"/>' +
+      '<rect x="45" y="6" width="9" height="15" rx="2.5" fill="#33475b" transform="rotate(38 49.5 13.5)"/>' +
+      '<rect x="4" y="16" width="52" height="52" fill="#eef2f6" clip-path="url(#gl-clip)"/>' +
+      '<g clip-path="url(#gl-clip)"><rect class="gl-nivel" x="0" y="16" width="62" height="52" style="transform:scaleY(0)"/></g>' +
+      `<path d="${GALAO_CORPO}" fill="none" stroke="#33475b" stroke-width="3.2"/>` +
+      '<text class="gl-txt" x="29" y="48" text-anchor="middle">0%</text></svg><small></small>';
+  }
+  function atualizarGalao() {
+    const g = $('vr-galao');
+    if (!g || !VR || VR.r.tipo !== 'abastecimento') return;
+    const cap = Number(VR.veiculo && VR.veiculo.tanque);
+    const gnv = $('vr-combustivel') && $('vr-combustivel').value === 'GNV';
+    const mostrar = cap > 0 && !gnv;
+    g.classList.toggle('oculto', !mostrar);
+    const esq = $('vr-desc-esq');
+    if (esq) esq.classList.toggle('estreito', mostrar && !$('vr-desc-bloco').classList.contains('oculto'));
+    if (!mostrar) return;
+    if (!g.firstElementChild) g.innerHTML = svgGalao();
+    const L = daMascara($('vr-litros'));
+    const pct = L > 0 ? Math.round(L / cap * 100) : 0;
+    const p = Math.max(0, Math.min(1, pct / 100));
+    const rot = Math.min(pct, 999) + '%';
+    g.classList.toggle('cheio', pct >= 100);
+    // o nível sobe devagar (animação)
+    requestAnimationFrame(() => { const n = g.querySelector('.gl-nivel'); if (n) n.style.transform = `scaleY(${p})`; });
+    const t = g.querySelector('.gl-txt');
+    t.textContent = rot;
+    t.style.fontSize = rot.length > 3 ? '13px' : '';
+    g.querySelector('small').textContent = `do tanque (${fmtNum(cap, cap % 1 ? 1 : 0)} L)`;
+    g.setAttribute('aria-label', `${rot} do tanque de ${fmtNum(cap, cap % 1 ? 1 : 0)} litros`);
+  }
+
   /** No formulário do abastecimento: avisa na hora quando os litros não cabem no tanque. */
   function atualizarCabe() {
     const el = $('vr-cabe');
@@ -842,6 +889,37 @@ const Veiculos = (() => {
       '<div class="ac-link">Ver no relatório ›</div></div>';
   }
 
+  // V16: filtro do extrato do veículo (fica na memória enquanto o app está aberto, um por veículo)
+  const VXF = {};
+  const VXF_TIPOS = [['abastecimento', '⛽', 'Abastecimentos', 'abastecimentos'], ['manutencao', '🔧', 'Manutenções', 'manutenções'],
+    ['despesa', '🧾', 'Despesas', 'despesas']];
+  function filtroDoVeiculo(id) { return VXF[id] || (VXF[id] = { periodo: 0, de: '', ate: '', tipos: [] }); }
+  function grupoDoTipo(t) { return t === 'abastecimento' || t === 'manutencao' ? t : t === 'galeria' ? 'galeria' : 'despesa'; }
+  function filtrarRegs(regs, F) {
+    const { desde, ate } = App().limitesFiltro(F, 'meses');
+    return regs.filter((r) => {
+      if (F.tipos.length && !F.tipos.includes(grupoDoTipo(r.tipo))) return false;
+      if (!desde && !ate) return true;
+      const q = new Date(String(r.data || '').slice(0, 10) + 'T12:00:00').getTime();
+      if (isNaN(q)) return false;
+      return (!desde || q >= desde) && (!ate || q <= ate);
+    });
+  }
+  function aoTocarFiltroVeiculo(e) {
+    const b = e.target.closest('[data-vxf]');
+    const id = b ? (App().dadosTela() || {}).veiculoId : null;
+    if (!id) return false;
+    const F = filtroDoVeiculo(id);
+    if (b.dataset.vxf === 'limpar') { Object.assign(F, { periodo: 0, de: '', ate: '', tipos: [] }); renderVeiculo(id); return true; }
+    App().folhaFiltro({
+      titulo: 'Filtrar os gastos' + ($('vx-titulo').textContent ? ' do ' + $('vx-titulo').textContent : ''),
+      estado: F, periodos: [[1, '1 mês'], [2, '2 meses'], [3, '3 meses'], [12, '12 meses']], tipos: VXF_TIPOS, tiposPrimeiro: true,
+      nota: 'Despesas: IPVA, licenciamento, seguro, multas e outras.',
+      aoAplicar: (N) => { Object.assign(F, N); renderVeiculo(id); }
+    });
+    return true;
+  }
+
   async function renderVeiculo(id) {
     const v = await veiculoAtivo(id);
     if (!v) return false;
@@ -852,15 +930,26 @@ const Veiculos = (() => {
     $('vx-titulo').textContent = v.modelo;
     $('vx-sub').textContent = [v.placa, ehMeu(v) ? '' : '👥 de ' + (primeiroNome(v.dono) || 'outra conta'), [v.montadora, v.ano].filter(Boolean).join(' '), v.cor]
       .filter(Boolean).join(' · ');
-    $('vx-totais').innerHTML = `<div><small>Total</small> <b>${brl(totalDe(regs))}</b></div>`;
+    // V16: o extrato do veículo pode ser filtrado (tipo e período); o botão fica na ponta direita da linha do total
+    const F = filtroDoVeiculo(v.id);
+    const filtrando = App().filtroAtivo(F);
+    const vis = filtrando ? filtrarRegs(regs, F) : regs;
+    $('vx-totais').innerHTML = '<div class="vx-tot-linha">' +
+      `<div><small${filtrando ? ' class="filt"' : ''}>Total${filtrando ? ' (filtrado)' : ''}</small> <b>${brl(totalDe(vis))}</b></div>` +
+      (regs.length ? App().botaoFiltrarHtml(F, 'data-vxf="abrir"') : '') + '</div>' +
+      App().avisoFiltroHtml(F, VXF_TIPOS, 'meses', 'data-vxf="limpar"');
     if (!regs.length) {
       $('vx-lista').innerHTML = '<div class="vazio">Nenhum gasto lançado ainda.<br>Toque no botão <b>+</b> lá embaixo para lançar.</div>';
       return true;
     }
     marcarConferir(regs, v); // V12
-    let html = await cartaoConsumo(v.id, regs); // V11: aviso de consumo caindo
+    if (!vis.length) {
+      $('vx-lista').innerHTML = '<div class="vazio">Nenhum gasto neste filtro.<br><button type="button" class="link-pequeno" data-vxf="limpar">Limpar filtro</button></div>';
+      return true;
+    }
+    let html = filtrando ? '' : await cartaoConsumo(v.id, regs); // V11: aviso de consumo caindo
     let mesAtual = '';
-    regs.forEach((r) => {
+    vis.forEach((r) => {
       const m = String(r.data).slice(0, 7);
       if (m !== mesAtual) { mesAtual = m; html += `<div class="dia">${esc(rotuloMes(m))}</div>`; }
       html += cartaoGasto(r, arqs[r.id] || [], km.get(r.id), false, autorDe(r));
@@ -1345,9 +1434,12 @@ const Veiculos = (() => {
           '<small class="dica-preco" id="vr-preco-dica"></small>' + // V12: o preço do último abastecimento neste posto
           '<div id="vr-cabe"></div>' + // V12: não cabe no tanque
           // V11: desconto (o valor pago fica total da bomba − desconto)
+          // V16: ao lado, o galão (quanto do tanque foi abastecido); o desconto fica mais estreito
+          '<div class="desc-linha"><div class="esq" id="vr-desc-esq">' +
           '<button type="button" class="link-pequeno" id="vr-tem-desconto">🏷️ Teve desconto?</button>' +
           `<div id="vr-desc-bloco" class="oculto">${campoValorHtml('vr-desconto', 'Desconto (R$) <small class="opcional">(opcional)</small>')}` +
-          '<div class="valor-pago" id="vr-pago"></div></div>' +
+          '<div class="valor-pago" id="vr-pago"></div></div></div>' +
+          '<div class="galao oculto" id="vr-galao" aria-live="polite"></div></div>' +
           campoDataHtml() + HTML_PAGAMENTO + htmlCampoLugar('Posto'); // V14: o posto vai para o fim
         break;
       case 'manutencao':
@@ -1546,6 +1638,7 @@ const Veiculos = (() => {
     if (!el) return;
     atualizarPago(); // V11
     atualizarCabe(); // V12
+    atualizarGalao(); // V16
     if ($('vr-preco-dica')) $('vr-preco-dica').textContent = VR.calc.precoLitro === 'pre' ? (VR.precoDica || '') : '';
     const c = VR.calc;
     const T = ['precoLitro', 'litros', 'valor'];
@@ -2645,6 +2738,7 @@ const Veiculos = (() => {
     if (!$('vr-desc-bloco')) return;
     $('vr-desc-bloco').classList.remove('oculto');
     $('vr-tem-desconto').classList.add('oculto');
+    if ($('vr-desc-esq')) $('vr-desc-esq').classList.toggle('estreito', !!($('vr-galao') && !$('vr-galao').classList.contains('oculto')));
     if (focar) $('vr-desconto').focus();
     atualizarPago();
   }
@@ -2968,7 +3062,8 @@ const Veiculos = (() => {
       const c = e.target.closest('[data-registro]');
       if (c) abrirRegistro(c.dataset.registro);
     };
-    $('vx-lista').addEventListener('click', abrirCartao);
+    $('vx-totais').addEventListener('click', aoTocarFiltroVeiculo); // V16
+    $('vx-lista').addEventListener('click', (e) => { if (!aoTocarFiltroVeiculo(e)) abrirCartao(e); });
     $('vl-lista').addEventListener('click', abrirCartao);
     $('vm-opcoes').addEventListener('click', (e) => {
       const b = e.target.closest('[data-tipo], [data-menu]');
@@ -3051,6 +3146,7 @@ const Veiculos = (() => {
     // usados pelo relatório (relatorio.js, V7)
     _util: {
       veiculoAtivo, gastosDo, abrirCalendario, definirData,
+      mascaraData, lerDataDigitada, // V16: datas digitadas na folha de filtro
       // V9 (grupos): valor digitado como numa calculadora
       caixaRegistradora, daMascara, paraMascara,
       // V8 (planilha): o veículo é compartilhado (soma os gastos de todos)?

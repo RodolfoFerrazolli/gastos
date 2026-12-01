@@ -26,13 +26,42 @@ const Pneus = (() => {
   const dataBR = (d) => (d ? d.split('-').reverse().join('/') : '');
   const brl = (v) => App().brl(v);
 
-  /** "Pirelli P400 165/70 R13" → marca "Pirelli P400", medida "165/70 R13". */
+  /**
+   * "Pirelli P400 165/70 R13" → marca "Pirelli P400", medida "165/70 R13".
+   * V16: também a medida de moto: "80/100-14", "100/80 R17", "2.75-18".
+   */
   function separarMarcaMedida(texto) {
-    const t = String(texto || '').replace(/\bpneus?\b/ig, ' ').replace(/\s+/g, ' ').trim();
-    const m = /\b(\d{3})\s*\/\s*(\d{2})\s*(?:Z?R)?\s*(\d{2})\b/i.exec(t);
+    const t = String(texto || '').replace(/\bpneus?\b/ig, ' ').replace(/\b(dianteiro|traseiro|da frente|de trás|de tras)\b/ig, ' ').replace(/\s+/g, ' ').trim();
+    let m = /\b(\d{2,3})\s*\/\s*(\d{2,3})\s*[-–]\s*(\d{2})\b/.exec(t);
+    let medida = m ? `${m[1]}/${m[2]}-${m[3]}` : '';
+    if (!m) { m = /\b(\d{2,3})\s*\/\s*(\d{2,3})\s*(?:Z?R)?\s*(\d{2})\b/i.exec(t); medida = m ? `${m[1]}/${m[2]} R${m[3]}` : ''; }
+    if (!m) { m = /\b(\d[.,]\d{2})\s*[-–]\s*(\d{2})\b/.exec(t); medida = m ? `${m[1].replace(',', '.')}-${m[2]}` : ''; }
     if (!m) return { marca: t.slice(0, 60), medida: '' };
     const marca = (t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length)).replace(/\s+/g, ' ').replace(/^[-–·,\s]+|[-–·,\s]+$/g, '').trim();
-    return { marca: marca.slice(0, 60), medida: `${m[1]}/${m[2]} R${m[3]}` };
+    return { marca: marca.slice(0, 60), medida };
+  }
+  /** V16: o texto de um pneu (marca, modelo e medida numa caixa só), limpo. */
+  function limparTexto(t) { return String(t || '').replace(/\s+/g, ' ').trim().slice(0, 80); }
+  /** V16: marca/medida de cada posição de um registro (o "por" tem o texto de cada pneu). */
+  function mmDoRegistro(r, p) {
+    const por = r.pneus && r.pneus.por;
+    if (por && por[p]) return separarMarcaMedida(por[p]);
+    if (r.pneus && (r.pneus.marca || r.pneus.medida)) return { marca: r.pneus.marca || '', medida: r.pneus.medida || '' };
+    return separarMarcaMedida(nomeDoItemPara(itensDePneu(r), p));
+  }
+  /** O item de pneu que serve para a posição (ex.: "Pneu dianteiro …" para os da frente). */
+  function nomeDoItemPara(itens, p) {
+    const nomes = itens.map(i => i.nome || '').filter(n => temPneu(n));
+    if (!nomes.length) return '';
+    const frente = ['de', 'dd', 'fr'].includes(p);
+    const tras = ['te', 'td', 'tr'].includes(p);
+    const achou = nomes.find(n => (frente && /diant|frente/i.test(n)) || (tras && /tras|trás/i.test(n)));
+    return achou || nomes.find(n => !/diant|frente|tras|trás/i.test(n)) || nomes[0];
+  }
+  /** O texto que aparece na caixa (sem a palavra "pneu"). */
+  function textoDoItem(nome) {
+    const mm = separarMarcaMedida(nome);
+    return limparTexto([mm.marca, mm.medida].filter(Boolean).join(' '));
   }
 
   function itensDePneu(r) { return (r.itens || []).filter(i => i && temPneu(i.nome)); }
@@ -45,18 +74,20 @@ const Pneus = (() => {
       const x = ini[p];
       if (!x || (!x.data && x.km == null)) return;
       lista.push({ pos: p, data: x.data || '', km: x.km != null ? Number(x.km) : null, marca: x.marca || '', medida: x.medida || '', antigo: true,
-        chave: 'antigo|' + (x.data || '') + '|' + (x.km == null ? '' : x.km) + '|' + (x.marca || ''), valorPorPneu: null });
+        chave: 'antigo|' + (x.data || '') + '|' + (x.km == null ? '' : x.km) + '|' + (x.marca || '') + '|' + (x.medida || ''), valorPorPneu: null });
     });
     regs.forEach((r) => {
       if (r.id === excetoId || r.excluirPendente || r.tipo !== 'manutencao' || !r.pneus || !(r.pneus.pos || []).length) return;
       const pos = r.pneus.pos.filter(p => posDo(v).includes(p));
       const comValor = itensDePneu(r).filter(i => i.valor != null);
       const soma = comValor.reduce((s, i) => s + Number(i.valor), 0);
-      const mm = (r.pneus.marca || r.pneus.medida) ? { marca: r.pneus.marca || '', medida: r.pneus.medida || '' } : separarMarcaMedida((itensDePneu(r)[0] || {}).nome);
-      pos.forEach(p => lista.push({
-        pos: p, data: r.data || '', km: r.hodometro != null ? Number(r.hodometro) : null, marca: mm.marca, medida: mm.medida, antigo: false,
-        chave: 'reg|' + r.id, valorPorPneu: comValor.length && pos.length ? soma / pos.length : null, regId: r.id
-      }));
+      pos.forEach((p) => {
+        const mm = mmDoRegistro(r, p); // V16: cada pneu com a sua marca e medida
+        lista.push({
+          pos: p, data: r.data || '', km: r.hodometro != null ? Number(r.hodometro) : null, marca: mm.marca, medida: mm.medida, antigo: false,
+          chave: 'reg|' + r.id + '|' + mm.marca + '|' + mm.medida, valorPorPneu: comValor.length && pos.length ? soma / pos.length : null, regId: r.id
+        });
+      });
     });
     return lista.sort((a, b) => (a.data || '').localeCompare(b.data || '') || ((a.km || 0) - (b.km || 0)) || (a.antigo ? -1 : 0));
   }
@@ -131,7 +162,13 @@ const Pneus = (() => {
 
   function iniciarForm({ r, v, outros, somenteLeitura, aoMudar }) {
     POS = posDo(v);
-    F = { r, v, outros: outros || [], pos: new Set(((r.pneus && r.pneus.pos) || []).filter(p => POS.includes(p))), aberto: false, somenteLeitura, aoMudar };
+    F = { r, v, outros: outros || [], pos: new Set(((r.pneus && r.pneus.pos) || []).filter(p => POS.includes(p))), aberto: false, somenteLeitura, aoMudar, txt: {}, editado: new Set() };
+    // V16: o texto (marca, modelo e medida) de cada pneu; os já salvos contam como digitados
+    const pn = r.pneus || {};
+    F.pos.forEach((p) => {
+      const t = pn.por && pn.por[p] ? pn.por[p] : (pn.marca || pn.medida) ? [pn.marca, pn.medida].filter(Boolean).join(' ') : '';
+      if (t) { F.txt[p] = limparTexto(t); F.editado.add(p); }
+    });
     F.aberto = F.pos.size > 0;
     desenharForm();
   }
@@ -164,7 +201,7 @@ const Pneus = (() => {
     if (ehMoto(F.v)) { // V15: moto
       caixa.innerHTML = cab + '<div class="pn-moto">' + botaoPneu('fr', 'e', sub('fr'), F.pos.has('fr')) + CORPO_MOTO + botaoPneu('tr', 'e', sub('tr'), F.pos.has('tr')) + '</div>' +
         (F.somenteLeitura ? '' : `<div class="pn-rapidos"><button class="chip${igual(ATALHOS.dois) ? ' on' : ''}" type="button" data-pn-atalho="dois">Os 2</button></div>`) +
-        resumoForm(antes, data, km) + '</div>';
+        caixasDosPneus() + resumoForm(antes, data, km) + '</div>';
       return;
     }
     caixa.innerHTML = cab +
@@ -176,10 +213,51 @@ const Pneus = (() => {
         `<button class="chip${igual(ATALHOS.quatro) ? ' on' : ''}" type="button" data-pn-atalho="quatro">Os 4</button>` +
         `<button class="chip${igual(ATALHOS.frente) ? ' on' : ''}" type="button" data-pn-atalho="frente">Os 2 da frente</button>` +
         `<button class="chip${igual(ATALHOS.tras) ? ' on' : ''}" type="button" data-pn-atalho="tras">Os 2 de trás</button></div>`) +
-      resumoForm(antes, data, km) + '</div>';
+      caixasDosPneus() + resumoForm(antes, data, km) + '</div>';
   }
 
   const CORPO_MOTO = '<div class="pn-corpo-moto" aria-hidden="true"><span>▲ FRENTE</span><i></i><i></i><span></span></div>';
+
+  // ---- V16: uma caixa para cada pneu trocado (marca, modelo e medida), com o botão de copiar ----
+  const ICONE_COPIAR = '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+  function caixaPneu(p, valor, atributo, somenteLeitura) {
+    return `<div class="pn-mod"><div class="pn-mod-n"><i></i>${NOME[p]}</div><div class="pn-mod-c">` +
+      `<input ${atributo}="${p}" value="${esc(valor)}" autocapitalize="words" autocomplete="off" maxlength="80" placeholder="Ex.: ${p === 'fr' ? 'Pirelli Super City 60/100-17' : p === 'tr' ? 'Pirelli Super City 80/100-14' : 'Pirelli Cinturato P1 175/70 R14'}"` +
+      `${somenteLeitura ? ' readonly' : ''} aria-label="Marca, modelo e medida: ${NOME[p]}">` +
+      `<button type="button" class="bt-copiar" data-copiar="${p}" aria-label="Copiar o texto do ${NOME[p].toLowerCase()}" title="Copiar">${ICONE_COPIAR}</button></div></div>`;
+  }
+  function caixasHtml(lista, valorDe, atributo, somenteLeitura) {
+    if (!lista.length) return '';
+    return '<div class="pn-mods"><div class="pn-mods-tit">Marca, modelo e medida de cada pneu <small class="opcional">(opcional)</small></div>' +
+      lista.map(p => caixaPneu(p, valorDe(p), atributo, somenteLeitura)).join('') + '</div>';
+  }
+  function textoPadrao(p) { return textoDoItem(nomeDoItemPara(itensDoForm(), p)); }
+  function caixasDosPneus() {
+    const sel = POS.filter(p => F.pos.has(p));
+    sel.forEach((p) => { if (!F.editado.has(p)) F.txt[p] = textoPadrao(p); });
+    if (F.somenteLeitura && !sel.some(p => F.txt[p])) return '';
+    return caixasHtml(sel, p => F.txt[p] || '', 'data-pn-txt', F.somenteLeitura);
+  }
+  async function copiarTexto(texto, botao) {
+    let ok = false;
+    try { await navigator.clipboard.writeText(texto); ok = true; } catch (e) {
+      try { // celular antigo: copia pela seleção
+        const t = document.createElement('textarea');
+        t.value = texto; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+        document.body.appendChild(t); t.select(); ok = document.execCommand('copy'); t.remove();
+      } catch (e2) { ok = false; }
+    }
+    if (!ok) { App().toast('Não deu para copiar. Toque e segure no texto para copiar.', 3500); return; }
+    if (botao) { botao.classList.add('ok'); setTimeout(() => botao.classList.remove('ok'), 1600); }
+    App().toast('✓ Copiado. Para colar, toque e segure na outra caixa.', 3000);
+  }
+  function tocarCopiar(b, raiz) {
+    const inp = raiz.querySelector(`input[data-pn-txt="${b.dataset.copiar}"], input[data-pa-txt="${b.dataset.copiar}"]`);
+    const t = inp ? inp.value.trim() : '';
+    if (!t) { App().toast('A caixa está vazia: escreva a marca, o modelo e a medida primeiro.', 3000); if (inp && !inp.readOnly) inp.focus(); return; }
+    copiarTexto(t, b);
+  }
 
   function kmDoForm() {
     const t = ($('vr-km') && $('vr-km').value) || '';
@@ -209,6 +287,8 @@ const Pneus = (() => {
   }
 
   function aoClicarForm(ev) {
+    const cp = ev.target.closest('[data-copiar]');
+    if (cp) { tocarCopiar(cp, $('vr-pneus')); return; }
     if (!F || F.somenteLeitura) return;
     if (ev.target.closest('#pn-abrir')) { F.aberto = true; desenharForm(); return; }
     const b = ev.target.closest('[data-pn]');
@@ -230,18 +310,27 @@ const Pneus = (() => {
     if (!F) return undefined;
     const pos = POS.filter(p => F.pos.has(p));
     if (!pos.length) return { pos: [] };
-    const nome = (itensDoForm().find(i => temPneu(i.nome)) || {}).nome || '';
-    const mm = separarMarcaMedida(nome);
+    // V16: o texto de cada pneu (o que a pessoa escreveu, ou o que veio do item)
+    const por = {};
+    pos.forEach((p) => { const t = limparTexto(F.editado.has(p) ? F.txt[p] : (F.txt[p] || textoPadrao(p))); if (t) por[p] = t; });
     const o = { pos };
-    if (mm.marca) o.marca = mm.marca;
+    const primeiro = por[pos.find(p => por[p])];
+    const mm = separarMarcaMedida(primeiro || (itensDoForm().find(i => temPneu(i.nome)) || {}).nome || '');
+    if (mm.marca) o.marca = mm.marca; // continua indo (apps antigos e o Administrador mostram este)
     if (mm.medida) o.medida = mm.medida;
+    if (Object.keys(por).length) o.por = por;
     return o;
   }
 
   /** Os pneus de um lançamento, para a tela de ver. */
   function textoVer(r) {
     if (!r || !r.pneus || !(r.pneus.pos || []).length) return '';
-    const extra = [r.pneus.marca, r.pneus.medida].filter(Boolean).join(' ');
+    const por = r.pneus.por || {};
+    const textos = r.pneus.pos.map(p => por[p] || '');
+    if (textos.some(Boolean) && new Set(textos).size > 1) { // V16: pneus diferentes
+      return nomeGrupo(r.pneus.pos) + ': ' + r.pneus.pos.map(p => NOME[p] + (por[p] ? ' ' + por[p] : '')).join('; ');
+    }
+    const extra = textos[0] || [r.pneus.marca, r.pneus.medida].filter(Boolean).join(' ');
     return nomeGrupo(r.pneus.pos) + (extra ? ` (${extra})` : '');
   }
 
@@ -280,7 +369,9 @@ const Pneus = (() => {
     const km = e && e.km != null && kmHoje != null ? kmHoje - e.km : null;
     const em = !e ? '—' : km == null ? '' : km < 100 ? 'novo' : fmtKm(km);
     const sub = !e ? 'sem registro' : e.data ? 'desde ' + dataBR(e.data).slice(3) : 'desde ' + fmtKm(e.km);
-    return `<div class="pn${lado === 'd' ? ' dir' : ''}"><span class="roda" aria-hidden="true"></span><span><b>${NOME[p]}</b>${em ? `<em>${em}</em>` : ''}<small>${sub}</small></span></div>`;
+    const mm = e ? [e.marca, e.medida].filter(Boolean).join(' ') : ''; // V16: o modelo e a medida de cada pneu
+    return `<div class="pn${lado === 'd' ? ' dir' : ''}"><span class="roda" aria-hidden="true"></span><span><b>${NOME[p]}</b>${em ? `<em>${em}</em>` : ''}<small>${sub}</small>` +
+      `${mm ? `<small class="mm">${esc(mm)}</small>` : ''}</span></div>`;
   }
 
   function linhaTq(titulo, meta, direita) {
@@ -366,7 +457,7 @@ const Pneus = (() => {
       '<label>Quais pneus?</label><div class="pn-rapidos">' + atalhos +
       `<button class="chip${A.escolher ? ' on' : ''}" type="button" data-pa="escolher">Escolher…</button></div>` +
       (A.escolher ? '<div class="pn-escolher">' + POS.map(p => `<button type="button" class="chip${A.pos.has(p) ? ' on' : ''}" data-pa-pos="${p}">${NOME[p]}</button>`).join('') + '</div>' : '') +
-      `<label for="rp-a-marca">Marca e medida <small class="opcional">(opcional)</small></label><input id="rp-a-marca" autocapitalize="words" autocomplete="off" placeholder="Ex.: Goodyear Kelly Edge 165/70 R13" value="${esc(A.marca || '')}">` +
+      caixasHtml(POS.filter(p => A.pos.has(p)), p => A.txt[p] || '', 'data-pa-txt', false) + // V16: uma caixa por pneu
       '<p class="dica">Não entra como gasto (não precisa do valor). Fica só para contar quanto os pneus duraram.</p>' +
       '<p class="erro" id="rp-a-erro"></p>' +
       '<div class="linha-botoes"><button class="botao" type="button" id="rp-a-cancelar">Cancelar</button>' +
@@ -378,7 +469,7 @@ const Pneus = (() => {
     if (!A) return;
     if ($('rp-a-data')) A.data = $('rp-a-data').value || '';
     if ($('rp-a-km')) { const t = $('rp-a-km').value.replace(/\D/g, ''); A.km = t ? Number(t) : null; }
-    if ($('rp-a-marca')) A.marca = $('rp-a-marca').value.trim();
+    document.querySelectorAll('#rp-corpo [data-pa-txt]').forEach((i) => { A.txt[i.dataset.paTxt] = i.value; });
   }
   async function salvarAntiga() {
     lerAntiga();
@@ -391,9 +482,9 @@ const Pneus = (() => {
     const v = await Banco.obter('veiculos', RP.veiculoId);
     if (!v || v.excluirPendente) return;
     if (v.meu === false) return erro('Só quem cadastrou o veículo pode informar.');
-    const mm = separarMarcaMedida(A.marca);
     const ini = Object.assign({}, v.pneusInicio || {});
     A.pos.forEach((p) => {
+      const mm = separarMarcaMedida(limparTexto(A.txt[p])); // V16: cada pneu com o seu
       const x = { data: A.data, km: A.km };
       if (mm.marca) x.marca = mm.marca;
       if (mm.medida) x.medida = mm.medida;
@@ -412,11 +503,19 @@ const Pneus = (() => {
 
   function ligar() {
     document.addEventListener('click', (ev) => { if (ev.target.closest('#vr-pneus')) aoClicarForm(ev); });
+    document.addEventListener('input', (ev) => { // V16: o texto de cada pneu
+      const i = ev.target.closest && ev.target.closest('#vr-pneus [data-pn-txt]');
+      if (!i || !F || F.somenteLeitura) return;
+      F.txt[i.dataset.pnTxt] = i.value;
+      F.editado.add(i.dataset.pnTxt);
+      if (F.aoMudar) F.aoMudar();
+    });
     $('rp-corpo').addEventListener('click', async (ev) => {
       const t = ev.target;
       if (t.closest('button.campo-data')) { U().abrirCalendario(t.closest('button.campo-data')); return; }
+      if (t.closest('[data-copiar]')) { tocarCopiar(t.closest('[data-copiar]'), $('rp-corpo')); return; } // V16
       if (t.closest('#rp-antiga')) {
-        RP.antiga = { data: '', km: null, pos: new Set(POS === POS_MOTO ? ATALHOS.dois : ATALHOS.quatro), escolher: false, marca: '' };
+        RP.antiga = { data: '', km: null, pos: new Set(POS === POS_MOTO ? ATALHOS.dois : ATALHOS.quatro), escolher: false, txt: {} };
         await desenhar();
         window.scrollTo(0, 0);
         return;
@@ -457,6 +556,6 @@ const Pneus = (() => {
   return {
     preparar, iniciarForm, atualizarForm: desenharForm, lerForm, textoVer, temPneu, ehMoto,
     // usados nos testes
-    _historico: historico, _separarMarcaMedida: separarMarcaMedida, _tempo: tempo, _nomeGrupo: nomeGrupo
+    _historico: historico, _separarMarcaMedida: separarMarcaMedida, _textoDoItem: textoDoItem, _tempo: tempo, _nomeGrupo: nomeGrupo
   };
 })();
