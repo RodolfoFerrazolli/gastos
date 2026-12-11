@@ -22,6 +22,17 @@
   // Histórico das versões (o mais novo primeiro). Aparece em Configurações > "O que há de novo"
   // e abre sozinho uma vez depois de cada atualização.
   const NOVIDADES = [
+    { titulo: 'Versão 18', itens: [
+      '📄 <b>Lançar por arquivo:</b> no + da tela Lançamentos, escolha a nota, o recibo ou o comprovante em <b>PDF</b>, <b>foto</b> ou o <b>XML da nota fiscal</b>. A IA lê e preenche. Mais de um arquivo vira um lançamento só. (Fatura de cartão e extrato não valem.)',
+      '🍽️ <b>Taxa do garçom:</b> quando o total pago passa da soma dos itens em até 10%, o app inclui o item "10% taxa do garçom" e avisa que foi ele (🤖), não você. "O total foi mudado por você" só aparece quando você mexe no total.',
+      '⛽ <b>Itens com litros e quilos:</b> a unidade (L, kg) fica dentro da caixa da quantidade e as três caixas cabem na linha. Nota de combustível com só os litros: o app completa o preço do litro pelo total.',
+      '📍 <b>Lugares:</b> "⚙️ Gerenciar" na hora de escolher o posto, a oficina ou o estabelecimento. Dá para mudar, <b>juntar</b> (quando o mesmo lugar aparece duas vezes) e <b>excluir</b>. Mesmo nome e mesmo endereço não deixa cadastrar de novo.',
+      '🔧 <b>Nota da oficina:</b> na manutenção do veículo, tire a foto ou escolha o arquivo da nota: a IA preenche os serviços, as peças e o total.',
+      '📋 <b>Para revisar:</b> com mais de um lançamento para revisar, aparece a lista com todos. Depois de confirmar um, você volta para a lista.',
+      '📷 <b>Câmera:</b> a foto sai igual ao que aparece na tela, na hora do toque (sem esperar). Se a mão tremer, o app usa a imagem mais nítida daquele instante.',
+      '📶 <b>Dados móveis:</b> em Configurações, a opção "Usar os dados móveis também": marcada, o app envia sozinho também fora do Wi-Fi.',
+      '📅 A data e a hora aparecem como 06/12/2026 12:38.'
+    ] },
     { titulo: 'Versão 17', itens: [
       '📝 <b>Nada se perde:</b> o que você está preenchendo (lançamento por voz, por foto ou por texto, gastos do veículo e o cadastro do veículo) vai sendo guardado sozinho. Se o app fechar antes do Salvar, a tela inicial mostra o que ficou, com <b>Continuar</b> ou <b>Descartar</b>.',
       '💾 <b>Salvo de verdade:</b> ao tocar em Salvar, o lançamento e as fotos são gravados juntos no celular, de uma vez só.',
@@ -422,9 +433,9 @@
    * Diálogo com várias opções (cada uma vira um botão). Devolve o "valor" da escolhida (null no "voltar" ou tocando fora).
    * importante: decisão que precisa de resposta (tocar fora não fecha).
    */
-  function escolher(msg, opcoes, { importante = false } = {}) {
+  function escolher(msg, opcoes, { importante = false, html = false } = {}) { // v18: html = a mensagem já vem montada
     return new Promise((ok) => {
-      abrirDialogo(`<div class="fundo-dialogo"><div class="dialogo" role="dialog"><p>${esc(msg)}</p><div class="botoes coluna">` +
+      abrirDialogo(`<div class="fundo-dialogo"><div class="dialogo" role="dialog">${html ? msg : `<p>${esc(msg)}</p>`}<div class="botoes coluna">` +
         opcoes.map((o, i) => `<button class="botao ${o.classe || ''}" data-opcao="${i}">${esc(o.texto)}</button>`).join('') + '</div></div></div>',
       () => ok(null), { fora: !importante });
       $('dialogo').querySelectorAll('[data-opcao]').forEach((b) => {
@@ -628,7 +639,12 @@
       if (ok) { Foto.fotos = []; Rascunho.apagar(); }
       return ok;
     }
-    if (['form', 'voz', 'foto'].includes(telaAtual)) Rascunho.apagar(); // nada mudou: não fica rascunho
+    if (telaAtual === 'arquivo' && Arq.itens.length) { // v18
+      const ok = await confirmar('Descartar os arquivos escolhidos?', 'Descartar', 'Continuar');
+      if (ok) { Arq.itens = []; Rascunho.apagar(); }
+      return ok;
+    }
+    if (['form', 'voz', 'foto', 'arquivo'].includes(telaAtual)) Rascunho.apagar(); // nada mudou: não fica rascunho
     return true;
   }
   window.addEventListener('popstate', async () => {
@@ -688,10 +704,25 @@
     Voz.audio = null;
     Voz.fotos = [];
     Foto.fotos = [];
+    Arq.itens = []; // v18
     voltar();
+    depoisDeRevisar(); // v18: veio da lista "Para revisar": ela abre de novo
+  }
+  /** v18: depois de confirmar um que veio da lista "Para revisar", a lista abre de novo (na tela que ficar embaixo). */
+  function depoisDeRevisar() {
+    if (!Revisao.voltar) return;
+    quandoHistoricoPronto(() => setTimeout(talvezVoltarParaLista, 80));
   }
   /** Volta para a tela de baixo (V7): a tela Lançamentos, se veio dela; senão, a tela inicial. */
   function irParaBase(destino) {
+    // v18: voltando de "Gerenciar" (Meus lugares) para o formulário aberto: ele continua como estava
+    if (destino && destino.tela === 'form' && Form.l && Form.token) {
+      mostrarTela('form', { empilhar: false, dados: destino.dados || null });
+      renderLugaresForm();
+      Rascunho.comecar(rascunhoForm());
+      return;
+    }
+    if (destino && destino.tela === 'v-registro' && Veiculos.registroAberto()) { Veiculos.voltarAoRegistro(destino.dados); return; }
     if (destino && destino.tela === 'ver' && destino.dados) { abrirVer(destino.dados, false); return; } // V10
     if (destino && Veiculos.ehTela(destino.tela)) { Veiculos.mostrar(destino.tela, destino.dados); return; }
     if (destino && Grupos.ehTela(destino.tela)) { Grupos.mostrar(destino.tela, destino.dados); return; }
@@ -722,7 +753,8 @@
     // contas antigas: o WhatsApp passa a ser obrigatório (para o "Esqueci minha senha")
     if (p && p.token && p.precisaWhatsapp && navigator.onLine && Api.urlConfigurada()) { abrirTelaWhatsapp(); return; }
     mostrarTela('inicio', { empilhar: false });
-    renderInicio();
+    await renderInicio();
+    talvezVoltarParaLista(); // v18
   }
 
   // ------------------------------------------------------------------
@@ -1113,10 +1145,11 @@
   // ------------------------------------------------------------------
   function descricaoLanc(l) {
     const nota = l.origem === 'foto';
+    const arq = l.origem === 'arquivo'; // v18
     let desc = l.descricao || (l.itens && l.itens.length ? l.itens.map(i => i.nome).filter(Boolean).join(', ') : '');
     if (!desc) {
-      desc = l.status === 'aguardando_ia' ? (nota ? 'Nota aguardando leitura' : 'Áudio aguardando interpretação')
-        : l.status === 'erro_ia' ? (nota ? 'Nota não lida' : 'Áudio não interpretado') : (l.categoria || 'Lançamento');
+      desc = l.status === 'aguardando_ia' ? (arq ? 'Arquivo aguardando leitura' : nota ? 'Nota aguardando leitura' : 'Áudio aguardando interpretação')
+        : l.status === 'erro_ia' ? (arq ? 'Arquivo não lido' : nota ? 'Nota não lida' : 'Áudio não interpretado') : (l.categoria || 'Lançamento');
     }
     return desc;
   }
@@ -1169,7 +1202,7 @@
   function cartao(l, anexos) {
     const fotos = anexos.filter(a => a.tipo === 'foto').length;
     const temAudio = l.origem === 'voz';
-    const nota = l.origem === 'foto';
+    const nota = l.origem === 'foto' || l.origem === 'arquivo';
     const desc = descricaoLanc(l);
     const meta = [hora(l.dataHora), l.categoria, l.meioPagamento].filter(Boolean).join(' · ');
     const selos = [];
@@ -1177,13 +1210,13 @@
       const falta = faltaNoLancamento(l).length; // V11
       selos.push(`<span class="selo revisar">Revisar${falta ? ' · falta ' + falta : ''}</span>`);
     }
-    if (l.status === 'confirmado' && /^(IA|SEFAZ)$/.test(l.alteradoPor || '') && (l.origem === 'voz' || l.origem === 'foto')) {
+    if (l.status === 'confirmado' && /^(IA|SEFAZ|XML)$/.test(l.alteradoPor || '') && (l.origem === 'voz' || l.origem === 'foto' || l.origem === 'arquivo')) {
       selos.push('<span class="selo ia" title="Lido pela IA, sem faltar nada">✨ IA</span>'); // V11: entrou direto, sem revisar
     }
     if (l.status === 'aguardando_ia') selos.push(`<span class="selo aguardando">${nota ? 'Aguardando leitura' : 'Aguardando IA'}</span>`);
     if (l.status === 'erro_ia') selos.push('<span class="selo erro">Preencher</span>');
     // v17: sem a etiqueta "Na fila" (o envio fica em segundo plano)
-    const icones = (nota ? `🧾${fotos > 1 ? fotos : ''} ` : fotos ? `📷${fotos > 1 ? fotos : ''} ` : '') + (temAudio ? '🎤 ' : '') + (l.lat != null ? '📍' : '');
+    const icones = (l.origem === 'arquivo' ? '📄 ' : nota ? `🧾${fotos > 1 ? fotos : ''} ` : fotos ? `📷${fotos > 1 ? fotos : ''} ` : '') + (temAudio ? '🎤 ' : '') + (l.lat != null ? '📍' : '');
     return `<div class="cartao" data-id="${esc(l.id)}">
       <div><div class="desc">${esc(desc)}</div><div class="meta">${esc(meta)} ${icones}</div></div>
       <div class="direita"><span class="valor">${l.valorTotal != null ? brl(l.valorTotal) : '—'}</span>${selos.join('')}</div>
@@ -1498,29 +1531,28 @@
         `<div class="linha-botoes"><a class="botao pequeno zap" target="_blank" rel="noopener" href="${esc(linkZap(pd.whatsapp, textoCodigo(pd)))}">Enviar pelo WhatsApp</a>` +
         `<button class="botao pequeno" data-acao="pedido-ok" data-pedido="${esc(pd.contaId + '|' + pd.codigo)}">Já enviei</button></div></div>`);
     });
+    // v18: com mais de um para revisar (lançamentos e abastecimentos juntos), o botão abre a lista
     const revisar = lancs.filter(l => l.status === 'revisar');
-    if (revisar.length) {
-      const notas = revisar.filter(l => l.origem === 'foto').length;
-      const audios = revisar.length - notas;
-      const texto = !notas ? (audios === 1 ? '1 áudio foi interpretado e está pronto para revisar.' : `${audios} áudios foram interpretados e estão prontos para revisar.`)
-        : !audios ? (notas === 1 ? '1 nota foi lida e está pronta para revisar.' : `${notas} notas foram lidas e estão prontas para revisar.`)
-          : `${revisar.length} lançamentos (áudios e notas) estão prontos para revisar.`;
+    const regsRevisar = await Veiculos.paraRevisar();
+    const nRev = revisar.length + regsRevisar.length;
+    if (nRev === 1 && revisar.length) {
+      const l = revisar[0];
+      const texto = l.origem === 'foto' ? '1 nota foi lida e está pronta para revisar.' : l.origem === 'arquivo' ? '1 arquivo foi lido e está pronto para revisar.'
+        : '1 áudio foi interpretado e está pronto para revisar.';
       html.push(alerta('azul', texto, 'Revisar', 'revisar'));
+    } else if (nRev === 1) {
+      html.push(alerta('azul', '1 abastecimento foi lido e está pronto para revisar.', 'Revisar', 'revisar-veiculo'));
+    } else if (nRev > 1) {
+      html.push(alerta('azul', `${nRev} lançamentos estão prontos para revisar.`, 'Ver a lista', 'revisar-lista'));
     }
     const comErro = lancs.filter(l => l.status === 'erro_ia');
     if (comErro.length) {
-      const notas = comErro.filter(l => l.origem === 'foto').length;
+      const notas = comErro.filter(l => l.origem === 'foto' || l.origem === 'arquivo').length;
       const audios = comErro.length - notas;
       const texto = !notas ? (audios === 1 ? 'A IA não conseguiu interpretar 1 áudio. Preencha você mesmo.' : `A IA não conseguiu interpretar ${audios} áudios. Preencha você mesmo.`)
         : !audios ? (notas === 1 ? 'Não foi possível ler 1 nota. Preencha você mesmo.' : `Não foi possível ler ${notas} notas. Preencha você mesmo.`)
           : `${comErro.length} lançamentos não foram lidos pela IA. Preencha você mesmo.`;
-      html.push(alerta('vermelho', texto, 'Ver', 'erro-ia'));
-    }
-    // veículos (V4): abastecimento lido pela IA (voz ou nota do posto) esperando a revisão
-    const regsRevisar = await Veiculos.paraRevisar();
-    if (regsRevisar.length) {
-      html.push(alerta('azul', regsRevisar.length === 1 ? '1 abastecimento foi lido e está pronto para revisar.'
-        : `${regsRevisar.length} abastecimentos foram lidos e estão prontos para revisar.`, 'Revisar', 'revisar-veiculo'));
+      html.push(alerta('vermelho', texto, 'Ver', comErro.length > 1 || nRev ? 'revisar-lista' : 'erro-ia'));
     }
     const aguardando = lancs.filter(l => l.status === 'aguardando_ia').length;
     const limite = await Banco.lerConfig('iaLimite', null);
@@ -1589,6 +1621,7 @@
       renderInicio();
     }
     if (acao === 'atualizar-app' && swEsperando) { pedimosAtualizacao = true; swEsperando.postMessage('atualizar'); }
+    if (acao === 'revisar-lista') { abrirListaRevisar(); return; } // v18
     if (acao === 'revisar-veiculo') {
       const r = (await Veiculos.paraRevisar())[0];
       if (r) Veiculos.abrirRegistro(r.id);
@@ -1634,9 +1667,70 @@
     if (Sync.estaRodando()) { rotulo('Sincronizando…', '', 3000); return; }
     Sync.sincronizar({ manual: true });
   };
+  // ------------------------------------------------------------------
+  //  v18: a lista "Para revisar" (lançamentos lidos pela IA, abastecimentos e os que a IA não conseguiu ler)
+  // ------------------------------------------------------------------
+  const Revisao = { voltar: false, id: '' };
+  async function itensParaRevisar() {
+    const lancs = (await Banco.todos('lancamentos')).filter(l => !l.excluirPendente && (l.status === 'revisar' || l.status === 'erro_ia'));
+    const regs = await Veiculos.paraRevisar();
+    const veics = new Map((await Banco.todos('veiculos')).map(v => [v.id, v]));
+    const tipoL = (l) => l.origem === 'foto' ? ['📷', 'Nota'] : l.origem === 'arquivo' ? ['📄', 'Arquivo'] : l.origem === 'voz' ? ['🎤', 'Áudio'] : ['✏️', 'Lançamento'];
+    const lidos = lancs.filter(l => l.status === 'revisar').map((l) => {
+      const [ic, tipo] = tipoL(l);
+      const falta = faltaNoLancamento(l);
+      const aviso = /soma dos itens|menor que o total|diferente do total/.test(l.observacaoIA || '') ? '⚠️ a soma dos itens não fecha com o total'
+        : falta.length ? '⚠️ falta ' + falta.map(k => NOME_FALTA_L[k]).join(', ') : '';
+      return { ic, titulo: descricaoLanc(l), sub: `${tipo} · ${quandoCurto(l.dataHora || l.criadoEm, true)}`, valor: l.valorTotal, aviso, quando: l.dataHora || 0, abrir: { lanc: l.id } };
+    }).concat(regs.map((r) => {
+      const v = veics.get(r.veiculoId);
+      const local = Lugares.nomeDoLocal(r.local);
+      const quando = r.data ? new Date(r.data + 'T12:00').getTime() : r.criadoEm;
+      return { ic: '⛽', titulo: 'Abastecimento' + (v ? ' · ' + v.modelo : ''), sub: [local, quandoCurto(quando, false)].filter(Boolean).join(' · '), valor: r.valor, aviso: '', quando, abrir: { reg: r.id } };
+    })).sort((a, b) => (a.quando || 0) - (b.quando || 0));
+    const erros = lancs.filter(l => l.status === 'erro_ia').map((l) => {
+      const [ic, tipo] = tipoL(l);
+      return { ic, titulo: descricaoLanc(l), sub: `${tipo} · ${quandoCurto(l.dataHora || l.criadoEm, true)} · preencha você mesmo`, valor: l.valorTotal, aviso: '', quando: l.dataHora || 0, abrir: { lanc: l.id } };
+    });
+    return { lidos, erros };
+  }
+  async function abrirListaRevisar() {
+    const { lidos, erros } = await itensParaRevisar();
+    if (!lidos.length && !erros.length) { renderInicio(); return; }
+    const lin = (x, i, erro) => `<button class="rv-lin${erro ? ' erro' : ''}" type="button" data-rv="${i}"><span class="rv-ic" aria-hidden="true">${x.ic}</span>` +
+      `<span class="rv-tx"><b>${esc(x.titulo)}</b><small>${esc(x.sub)}</small>${x.aviso ? `<small class="av">${esc(x.aviso)}</small>` : ''}</span>` +
+      `<span class="rv-v">${x.valor != null ? brl(x.valor) : '—'}</span><span class="rv-seta" aria-hidden="true">›</span></button>`;
+    const todos = lidos.concat(erros);
+    abrirDialogo('<div class="fundo-dialogo folha-fundo"><div class="dialogo g-folha posto-folha rv-folha" role="dialog" aria-label="Para revisar"><div class="puxador"></div>' +
+      '<h3>Para revisar</h3><p class="sub">Toque no que quiser revisar. Depois de confirmar, você volta para esta lista.</p>' +
+      (lidos.length ? `<div class="rv-sec">Lidos pela IA · ${lidos.length}</div>` + lidos.map((x, i) => lin(x, i, false)).join('') : '') +
+      (erros.length ? `<div class="rv-sec verm">A IA não conseguiu ler · ${erros.length}</div>` + erros.map((x, i) => lin(x, lidos.length + i, true)).join('') : '') +
+      '</div></div>', () => { Revisao.voltar = false; }, { fora: true });
+    $('dialogo').querySelectorAll('[data-rv]').forEach((b) => {
+      b.onclick = () => {
+        const x = todos[Number(b.dataset.rv)];
+        fecharDialogo();
+        Revisao.voltar = true;
+        Revisao.id = x.abrir.lanc || x.abrir.reg;
+        quandoHistoricoPronto(() => { if (x.abrir.lanc) abrirLancamento(x.abrir.lanc); else Veiculos.abrirRegistro(x.abrir.reg); });
+      };
+    });
+  }
+  /** Voltando para a tela inicial depois de revisar um da lista: a lista abre de novo (até acabar). */
+  async function talvezVoltarParaLista() {
+    if (!Revisao.voltar || telaAtual === 'form' || telaAtual === 'v-registro' || dialogoAberto) return;
+    Revisao.voltar = false;
+    const { lidos, erros } = await itensParaRevisar();
+    const faltam = lidos.length + erros.length;
+    const ainda = lidos.concat(erros).some(x => (x.abrir.lanc || x.abrir.reg) === Revisao.id);
+    if (!faltam) { if (!ainda) toast('Confirmado. Não falta mais nada para revisar ✓'); return; }
+    await abrirListaRevisar();
+    if (!ainda) toast(faltam === 1 ? 'Confirmado. Falta 1 para revisar.' : `Confirmado. Faltam ${faltam} para revisar.`, 3500);
+  }
+
   // V10: o cartão da tela inicial abre a tela Lançamentos; lá, o "+" mostra Lançar por voz, por foto e por texto.
   // Depois de salvar, o "voltar" leva para a tela de onde a pessoa veio.
-  const LANCAR = { voz: () => abrirVoz(), foto: () => abrirFoto(), texto: () => abrirNovoTexto() };
+  const LANCAR = { voz: () => abrirVoz(), foto: () => abrirFoto(), arquivo: () => abrirArquivo(), texto: () => abrirNovoTexto() }; // v18: arquivo
   function lancar(tipo) { if (LANCAR[tipo]) LANCAR[tipo](); }
   $('tela-lancamentos').addEventListener('click', (e) => { // V15: filtro do extrato
     const b = e.target.closest('[data-ext]');
@@ -1648,7 +1742,8 @@
     const tipo = await menuMais('Lançar', [
       { valor: 'voz', id: 'lm-voz', icone: '🎤', texto: 'Lançar por voz' },
       { valor: 'foto', id: 'lm-foto', icone: '📷', texto: 'Lançar por foto' },
-      { valor: 'texto', id: 'lm-texto', icone: '✏️', texto: 'Lançar por texto', larga: true }
+      { valor: 'arquivo', id: 'lm-arquivo', icone: '📄', texto: 'Lançar por arquivo' }, // v18
+      { valor: 'texto', id: 'lm-texto', icone: '✏️', texto: 'Lançar por texto' }
     ]);
     if (tipo) quandoHistoricoPronto(() => lancar(tipo));
   });
@@ -1779,11 +1874,16 @@
     const info = Lugares.infoCat(k);
     caixa.innerHTML = Lugares.chipsHtml({ lista, marcado, detectado: det && (!estab || det.g.id === marcado) ? det : null,
       rotulo: `Seus lugares de ${k === 'posto' ? 'Combustível' : info.nome}` });
+    // v18: "⚙️ Gerenciar" (mudar, juntar ou excluir os lugares desta categoria)
+    const chips = caixa.querySelector('.chips-lugares');
+    if (chips) chips.insertAdjacentHTML('beforeend', `<button class="chip-lugar gerenciar" type="button" data-gerenciar="${esc(k)}">⚙️ Gerenciar</button>`);
     if (det && !estab && Form.modo === 'novo') { $('f-estab').value = det.g.nome; Form.lugarId = det.g.id; renderLugaresForm(); }
   }
   $('f-cat').addEventListener('change', () => renderLugaresForm());
   $('f-estab').addEventListener('change', () => renderLugaresForm());
   $('f-lugares').addEventListener('click', async (e) => {
+    const ger = e.target.closest('[data-gerenciar]');
+    if (ger) { Lugares.ir('lugares', { cat: ger.dataset.gerenciar }); return; } // v18
     const b = e.target.closest('[data-lugar]');
     if (!b) return;
     const g = await Lugares.porId(b.dataset.lugar);
@@ -1822,9 +1922,14 @@
     const L = await listas();
     $('form-titulo').textContent = Form.modo === 'novo' ? 'Novo lançamento' : Form.modo === 'revisar' ? 'Revisar lançamento' : 'Editar lançamento';
     $('f-data').value = paraInputLocal(l.dataHora);
+    mostrarData(); // v18: 06/12/2026 12:38
     $('f-desc').value = l.descricao || '';
     $('f-valor').value = l.valorTotal != null ? valorParaCampo(l.valorTotal) : '';
     Form.totalAuto = l.valorTotal == null; // V11: total vazio = acompanha a soma dos itens até a pessoa digitar outro
+    // v18: de onde veio o total (a mensagem "o total foi mudado por você" só quando foi a pessoa)
+    Form.totalDe = l.valorTotal == null ? 'auto' : l.totalPessoa ? 'pessoa'
+      : (l.origem === 'foto' || l.origem === 'arquivo') && l.fonteDados ? 'nota' : l.origem === 'voz' && l.transcricao ? 'falado' : 'pessoa';
+    Form.itensMexidos = false;
     preencherSelect($('f-cat'), L.categorias, l.categoria, 'Escolha a categoria');
     preencherSelect($('f-meio'), L.meios, l.meioPagamento, 'Não informado');
     $('f-banco').value = l.banco || '';
@@ -1846,7 +1951,7 @@
   async function renderCaixaIA() {
     const l = Form.l;
     const el = $('form-ia');
-    if (l.origem === 'foto') { renderCaixaNota(); return; }
+    if (l.origem === 'foto' || l.origem === 'arquivo') { renderCaixaNota(); return; }
     if (l.origem !== 'voz') { el.innerHTML = ''; return; }
     const audio = (await Banco.porIndice('arquivos', 'lancamentoId', l.id)).find(a => a.tipo === 'audio');
     const baixado = audio && !audio.blob ? baixados.get(audio.id) : null;
@@ -1871,7 +1976,7 @@
     }
     const transc = l.transcricao ? `<div class="transcricao">“${esc(l.transcricao)}”</div>` : '';
     const obs = l.observacaoIA ? `<div class="dica">${esc(l.observacaoIA)}</div>` : '';
-    el.innerHTML = `<div class="caixa-ia ${classe}">${msg}${transc}${obs}${player}</div>`;
+    el.innerHTML = `<div class="caixa-ia ${classe}">${msg}${transc}${obs}${htmlAjuste(l)}${player}</div>`;
   }
 
   $('form-ia').addEventListener('click', async (e) => {
@@ -1889,37 +1994,47 @@
     }
   });
 
+  /** v18: "🤖 Ajuste automático do app" (o que o app mudou sozinho, não a pessoa). */
+  function htmlAjuste(l) {
+    return l && l.ajusteAuto ? `<div class="ajuste-auto">🤖 <b>Ajuste automático do app:</b> ${esc(l.ajusteAuto)} Se não foi isso, é só mudar.</div>` : '';
+  }
   function renderCaixaNota() {
     const l = Form.l;
-    const fonte = { sefaz: 'do site da SEFAZ (pelo QR Code da nota)', ia: 'da foto da nota, pela IA', 'sefaz+ia': 'da nota pela IA (foto e site da SEFAZ)' }[l.fonteDados] || '';
+    const arq = l.origem === 'arquivo';
+    const fonte = arq ? ({ ia: 'do arquivo, pela IA', xml: 'do XML da nota fiscal' }[l.fonteDados] || '')
+      : ({ sefaz: 'do site da SEFAZ (pelo QR Code da nota)', ia: 'da foto da nota, pela IA', 'sefaz+ia': 'da nota pela IA (foto e site da SEFAZ)' }[l.fonteDados] || '');
     let classe = '';
     let msg = '';
     if (l.status === 'aguardando_ia') {
       classe = 'laranja';
-      msg = '<b>Aguardando a leitura da nota.</b> A IA lê a nota sozinha. Se preferir, preencha você mesmo: com valor e categoria preenchidos, o lançamento fica confirmado.';
+      msg = `<b>Aguardando a leitura ${arq ? 'do arquivo' : 'da nota'}.</b> A IA lê sozinha. Se preferir, preencha você mesmo: com valor e categoria preenchidos, o lançamento fica confirmado.`;
     } else if (l.status === 'revisar') {
       msg = `<b>Os dados vieram ${fonte || 'da nota'}.</b> Confira, corrija se precisar e toque em Confirmar.<div id="f-falta-resumo"></div>`;
     } else if (l.status === 'erro_ia') {
       classe = 'vermelho';
-      msg = '<b>Não foi possível ler esta nota.</b> Veja a foto abaixo e preencha os campos.';
+      msg = arq ? '<b>Não foi possível ler este arquivo.</b> Abra o arquivo abaixo e preencha os campos.' : '<b>Não foi possível ler esta nota.</b> Veja a foto abaixo e preencha os campos.';
     } else {
-      msg = `<b>Lançamento feito pela foto da nota.</b>${fonte ? ` Dados lidos ${fonte}.` : ''}`;
+      msg = `<b>${arq ? 'Lançamento feito por arquivo.' : 'Lançamento feito pela foto da nota.'}</b>${fonte ? ` Dados lidos ${fonte}.` : ''}`;
     }
     const obs = l.observacaoIA ? `<div class="dica">${esc(l.observacaoIA)}</div>` : '';
-    $('form-ia').innerHTML = `<div class="caixa-ia ${classe}">${msg}${obs}</div>`;
+    $('form-ia').innerHTML = `<div class="caixa-ia ${classe}">${msg}${obs}${htmlAjuste(l)}</div>`;
   }
 
   // item: nome; quantidade × preço de cada = valor (o valor é calculado sozinho)
   function addItem(i = {}) {
     const div = document.createElement('div');
-    div.className = 'item-linha';
+    const comUn = !!(i.unidade && i.unidade !== 'un');
+    div.className = 'item-linha' + (comUn ? ' com-un' : '') + (i.auto ? ' auto' : '');
     if (i.unidade) div.dataset.unidade = i.unidade; // V10: kg, un… (vem da nota)
+    if (i.auto) div.dataset.auto = '1'; // v18: incluído pelo app (taxa do garçom)
+    const qtd = `<input class="i-qtd" inputmode="decimal" placeholder="Qtd" aria-label="Quantidade" value="${esc(qtdParaCampo(i.qtd))}">`;
     div.innerHTML = `<input class="i-nome" placeholder="Item" autocapitalize="sentences" value="${esc(i.nome || '')}">` +
       '<button type="button" aria-label="Remover item">✕</button>' +
-      `<div class="item-calc"><input class="i-qtd" inputmode="decimal" placeholder="Qtd" aria-label="Quantidade" value="${esc(qtdParaCampo(i.qtd))}">` +
-      (i.unidade && i.unidade !== 'un' ? `<span class="i-un">${esc(i.unidade)}</span>` : '') +
+      // v18: a unidade (L, kg) fica dentro da caixa da quantidade (antes ela empurrava as outras caixas)
+      '<div class="item-calc">' + (comUn ? `<div class="qtd-un">${qtd}<span class="i-un">${esc(i.unidade)}</span></div>` : qtd) +
       `<span>×</span><input class="i-unit" inputmode="decimal" placeholder="${i.unidade && i.unidade !== 'un' ? 'Preço do ' + esc(i.unidade) : 'Preço un.'}" aria-label="Preço de cada" value="${esc(unitParaCampo(i.unitario))}">` +
-      `<span>=</span><input class="i-valor" inputmode="decimal" placeholder="Valor" aria-label="Valor do item" value="${i.valor != null ? esc(valorParaCampo(i.valor)) : ''}"></div>`;
+      `<span>=</span><input class="i-valor" inputmode="decimal" placeholder="Valor" aria-label="Valor do item" value="${i.valor != null ? esc(valorParaCampo(i.valor)) : ''}"></div>` +
+      (i.auto ? '<div class="i-auto">🤖 incluído pelo app</div>' : '');
     const q = div.querySelector('.i-qtd');
     const u = div.querySelector('.i-unit');
     const v = div.querySelector('.i-valor');
@@ -1930,7 +2045,7 @@
     };
     q.addEventListener('input', calcular);
     u.addEventListener('input', calcular);
-    div.querySelector('button').onclick = () => { div.remove(); Form.alterado = true; atualizarSoma(); };
+    div.querySelector('button').onclick = () => { div.remove(); Form.alterado = true; Form.itensMexidos = true; atualizarSoma(); };
     div.querySelectorAll('input').forEach(x => x.addEventListener('input', atualizarSoma));
     $('f-itens').appendChild(div);
   }
@@ -1942,6 +2057,7 @@
       if (valor == null && qtd != null && unitario != null) valor = Math.round(qtd * unitario * 100) / 100;
       const item = { nome: d.querySelector('.i-nome').value.trim(), qtd, unitario, valor };
       if (d.dataset.unidade) item.unidade = d.dataset.unidade;
+      if (d.dataset.auto) item.auto = true; // v18
       return item;
     }).filter(i => i.nome || i.valor != null);
   }
@@ -1952,11 +2068,42 @@
     // V11: o total vai sendo preenchido sozinho com a soma (itens negativos, como um desconto, entram na conta);
     // se a pessoa digitar outro total, vale o dela
     if (Form.totalAuto && preencher) $('f-valor').value = temValor ? valorParaCampo(soma) : '';
-    const igual = Math.abs((lerValor($('f-valor').value) || 0) - soma) < 0.005;
-    $('f-soma').textContent = !temValor ? '' : Form.totalAuto ? `Soma dos itens: ${brl(soma)} (o total acompanha a soma)`
-      : `Soma dos itens: ${brl(soma)}${igual ? '' : ' (o total foi mudado por você)'}`;
+    $('f-soma').innerHTML = !temValor ? '' : textoSoma(soma, lerValor($('f-valor').value));
   }
-  $('f-add-item').onclick = () => { addItem(); Form.alterado = true; };
+  /** v18: a data e a hora aparecem como 06/12/2026 12:38 (em alguns celulares o campo mostrava 2026-12-06T12:38). */
+  function mostrarData() {
+    const v = $('f-data').value || '';
+    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(v);
+    $('f-data-txt').textContent = m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : '';
+    $('f-data').classList.toggle('com-txt', !!m);
+  }
+  ['input', 'change'].forEach(ev => $('f-data').addEventListener(ev, mostrarData));
+  /** v18: a mensagem embaixo do total diz de onde veio a diferença (nota, arredondamento, desconto ou a pessoa). */
+  function textoSoma(soma, total) {
+    const s = `Soma dos itens: ${brl(soma)}`;
+    const span = (t, c) => `<span class="soma18 ${c}">${t}</span>`;
+    if (Form.totalAuto || total == null) return span(`${s} (o total acompanha a soma)`, 'neutro');
+    const dif = Math.round((total - soma) * 100) / 100;
+    const deQuem = Form.totalDe === 'falado' ? 'o total que você falou' : 'o total da nota';
+    if (Math.abs(dif) < 0.005) return span(`${s} ✓ igual ${Form.totalDe === 'nota' ? 'ao total da nota' : Form.totalDe === 'falado' ? 'ao total que você falou' : 'ao total'}`, 'ok');
+    if (Form.totalDe === 'pessoa') return span(`${s} (o total foi mudado por você)`, 'neutro');
+    if (Math.abs(dif) <= 0.05) return span(`${s} · ${Form.totalDe === 'falado' ? 'o total é o que você falou' : 'o total é o da nota'} (${brl(Math.abs(dif))} de arredondamento)`, 'neutro');
+    if (dif < 0) return span(`${s} · desconto de ${brl(-dif)} ✓`, 'ok');
+    return span(`${s} · faltam ${brl(dif)} para ${deQuem} (${brl(total)}): confira os itens`, 'aviso');
+  }
+  /** v18: o aviso do ajuste automático continua enquanto o que o app fez continua lá. */
+  function ajusteParaSalvar(itens) {
+    const a = (Form.l && Form.l.ajusteAuto) || '';
+    if (!a) return '';
+    if (/taxa do garçom/.test(a)) return itens.some(i => i.auto) ? a : '';
+    return Form.itensMexidos ? '' : a;
+  }
+  $('f-itens').addEventListener('input', (e) => {
+    Form.itensMexidos = true;
+    const d = e.target.closest('.item-linha');
+    if (d && d.dataset.auto) { delete d.dataset.auto; d.classList.remove('auto'); const t = d.querySelector('.i-auto'); if (t) t.remove(); } // mudou: agora é da pessoa
+  });
+  $('f-add-item').onclick = () => { addItem(); Form.alterado = true; Form.itensMexidos = true; };
   // pagamento em dinheiro: o dinheiro está com a pessoa, não tem banco/conta (o titular continua)
   function ehDinheiro(meio) {
     return /^(dinheiro|especie|em especie)$/.test(String(meio || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase());
@@ -1969,7 +2116,12 @@
     b.placeholder = dinheiro ? 'Não se aplica (dinheiro)' : 'Ex.: Nubank';
   }
   $('f-meio').addEventListener('change', travarBanco);
-  $('f-valor').addEventListener('input', () => { Form.totalAuto = !$('f-valor').value.trim(); atualizarSoma(false); });
+  $('f-valor').addEventListener('input', () => {
+    Form.totalAuto = !$('f-valor').value.trim();
+    Form.totalDe = Form.totalAuto ? 'auto' : 'pessoa'; // v18
+    Form.itensMexidos = true;
+    atualizarSoma(false);
+  });
   // (escolher foto não conta como alteração sozinho: só se a pessoa usar a foto no recorte)
   $('tela-form').addEventListener('input', (e) => { if (e.target.type !== 'file') { Form.alterado = true; marcarFaltandoLanc(); } });
   $('tela-form').addEventListener('change', (e) => { if (e.target.type !== 'file') { Form.alterado = true; marcarFaltandoLanc(); } });
@@ -2031,6 +2183,10 @@
     listasVisor['f-fotos'] = existentes.map(a => ({ chave: 'e:' + a.id, blob: a.blob || null, arquivoId: a.id }))
       .concat(Form.fotosNovas.map(f => ({ chave: 'n:' + f.id, blob: f.blob, arquivoId: '' })));
     $('f-fotos').innerHTML = html.join('') || '<small class="dica">Nenhuma foto.</small>';
+    // v18: os PDF e XML do "Lançar por arquivo" (para abrir enquanto confere)
+    const docs = Form.modo === 'novo' ? [] : (await Banco.porIndice('arquivos', 'lancamentoId', Form.l.id)).filter(a => a.tipo === 'documento' && !a.remover);
+    const caixaDocs = $('f-docs');
+    if (caixaDocs) { caixaDocs.innerHTML = docs.map(a => htmlArquivo(a, true)).join(''); caixaDocs.classList.toggle('oculto', !docs.length); }
     Rascunho.mudou(); // v17
   }
   $('f-fotos').addEventListener('click', (e) => {
@@ -2115,12 +2271,14 @@
       meioPagamento: $('f-meio').value,
       banco: ehDinheiro($('f-meio').value) ? '' : $('f-banco').value.trim(),
       titular: $('f-titular').value.trim(),
-      estabelecimento: $('f-estab').value.trim()
+      estabelecimento: $('f-estab').value.trim(),
+      ajusteAuto: ajusteParaSalvar(itens) // v18
     });
+    if (Form.totalDe === 'pessoa' && l.valorTotal != null) l.totalPessoa = true; // v18: só neste celular (a mensagem do total)
     if (Form.modo === 'revisar' || (aguardandoIA && completo)) l.status = 'confirmado';
     if (Form.modo === 'novo' && Form.gps) Object.assign(l, Form.gps);
     // V12: o lugar pelo nome (o app aprende: um lugar só com esse nome usa o ponto dele; mais de um, pergunta qual)
-    if (l.estabelecimento && (Form.modo === 'novo' || l.lat == null) && l.origem !== 'foto') {
+    if (l.estabelecimento && (Form.modo === 'novo' || l.lat == null) && l.origem !== 'foto' && l.origem !== 'arquivo') {
       const p = await Lugares.pontoPeloNome(l.estabelecimento, Lugares.catDeLanc(l), l.lat != null ? { lat: l.lat, lng: l.lng } : null);
       if (p === false) return; // voltou na pergunta: continua no formulário
       if (p) {
@@ -2129,7 +2287,7 @@
         if (p.mapa) await Lugares.marcarPontoDoNome(l.estabelecimento, Lugares.catDeLanc(l), p);
       }
     }
-    if (/^(IA|SEFAZ)$/.test(l.alteradoPor || '')) l.alteradoPor = ''; // V11: a pessoa conferiu: sai o "✨ IA"
+    if (/^(IA|SEFAZ|XML)$/.test(l.alteradoPor || '')) l.alteradoPor = ''; // V11: a pessoa conferiu: sai o "✨ IA"
     l.alteradoEm = Date.now();
     l.sync = 'pendente';
 
@@ -2397,6 +2555,199 @@
   };
 
   // ------------------------------------------------------------------
+  //  v18: Lançar por arquivo (PDF, fotos ou o XML da nota fiscal). Vários arquivos = um lançamento só.
+  // ------------------------------------------------------------------
+  const Arq = { itens: [], gps: null, token: null };
+  const LIMITE_ARQ = 10 * 1024 * 1024;
+  const MAX_ARQS = 6;
+  function tipoDoArquivo(f) {
+    const nome = String(f.name || '').toLowerCase();
+    const mime = String(f.type || '').toLowerCase();
+    if (mime === 'application/pdf' || /\.pdf$/.test(nome)) return { tipo: 'documento', mime: 'application/pdf', rotulo: 'PDF' };
+    // (o Word e o Excel novos também têm "xml" no tipo: wordprocessingml, spreadsheetml)
+    if (/^(text|application)\/xml$/.test(mime) || /\.xml$/.test(nome)) return { tipo: 'documento', mime: 'text/xml', rotulo: 'XML' };
+    if (/^image\//.test(mime) || /\.(jpe?g|png|webp|heic|heif)$/.test(nome)) return { tipo: 'foto', mime: mime || 'image/jpeg', rotulo: 'Foto' };
+    if (/word|officedocument\.wordprocessing|msword|opendocument\.text/.test(mime) || /\.(docx?|odt|rtf)$/.test(nome)) return { proibido: 'Word' };
+    if (/excel|spreadsheet|officedocument\.spreadsheet/.test(mime) || /\.(xlsx?|ods|csv)$/.test(nome)) return { proibido: 'Excel' };
+    return { proibido: '' };
+  }
+  /** Word, Excel ou um formato que a IA não lê: pede para salvar como PDF. */
+  function avisoArquivoProibido(t, f) {
+    return new Promise((ok) => {
+      abrirDialogo('<div class="fundo-dialogo"><div class="dialogo" role="dialog">' +
+        (t.proibido ? `<h2>Esse arquivo é do ${esc(t.proibido)}</h2><p>A IA não lê arquivos do <b>Word</b> (.docx) nem do <b>Excel</b> (.xlsx).</p><p>Abra o arquivo, salve como <b>PDF</b> e escolha de novo.</p>`
+          : `<h2>Esse arquivo não dá</h2><p>“${esc(f.name || 'arquivo')}” não é PDF, foto nem XML de nota fiscal.</p>`) +
+        '<div class="botoes"><button class="botao primario" id="dlg-ok" type="button">Entendi</button></div></div></div>', () => ok());
+      $('dlg-ok').onclick = () => { fecharDialogo(); ok(); };
+    });
+  }
+  function tamanhoTexto(b) {
+    if (!b) return '';
+    return b < 1024 * 1024 ? Math.max(1, Math.round(b / 1024)) + ' KB' : (b / 1024 / 1024).toFixed(1).replace('.', ',') + ' MB';
+  }
+  /** Quantas páginas tem o PDF (o número do "/Count" da árvore de páginas; sem achar, não mostra). */
+  async function paginasPdf(blob) {
+    try {
+      const t = await blob.slice(0, Math.min(blob.size, 4 * 1024 * 1024)).text();
+      let n = 0;
+      const re = /\/Type\s*\/Pages\b[^>]*?\/Count\s+(\d+)/g;
+      let m;
+      while ((m = re.exec(t))) n = Math.max(n, Number(m[1]));
+      if (!n) { const c = t.match(/\/Type\s*\/Page\b(?!s)/g); n = c ? c.length : 0; }
+      return n || null;
+    } catch (e) { return null; }
+  }
+  /** Foto escolhida como arquivo: fica menor (como as fotos da nota), sem a tela de recorte. */
+  async function reduzirFoto(blob) {
+    try {
+      const bmp = await createImageBitmap(blob);
+      const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      if (bmp.close) bmp.close();
+      const b = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.85));
+      c.width = c.height = 0;
+      return b && b.size ? b : blob;
+    } catch (e) { return blob; } // o celular não abre esse formato (ex.: HEIC): vai como está
+  }
+  function htmlArquivo(a, verOuAbrir) {
+    const doc = a.tipo === 'documento';
+    const rotulo = doc ? (/xml/.test(a.mime || '') ? 'XML' : 'PDF') : '';
+    const ic = doc ? `<span class="ic${rotulo === 'XML' ? ' xml' : ''}">${rotulo}</span>`
+      : (a.blob ? `<img class="ic" src="${urlDe(a.blob)}" alt="">` : '<span class="ic foto">🖼️</span>');
+    const det = [doc ? (a.paginas ? plural(a.paginas, '1 página', '# páginas') : rotulo) : 'Foto', tamanhoTexto(a.tamanho || (a.blob && a.blob.size))].filter(Boolean).join(' · ');
+    const nome = a.nome || (doc ? 'arquivo.' + rotulo.toLowerCase() : 'foto.jpg');
+    const acao = verOuAbrir
+      ? `<button class="botao pequeno abrir" type="button" data-abrir-arq="${esc(a.id)}">Abrir</button>`
+      : `<button class="x" type="button" data-tirar-arq="${esc(a.id)}" aria-label="Tirar este arquivo">✕</button>`;
+    return `<div class="arq">${ic}<div class="tx"><b>${esc(nome)}</b><small>${esc(det)}</small></div>${acao}</div>`;
+  }
+  /** Abre o PDF, o XML ou a foto no leitor do celular (baixa do servidor se o celular já apagou a cópia). */
+  async function abrirArquivoGuardado(id) {
+    const a = await Banco.obter('arquivos', id);
+    if (!a) return;
+    let blob = a.blob || baixados.get(id) || null;
+    if (!blob) {
+      toast('Baixando o arquivo…', 2500);
+      try { blob = await baixarArquivo(id); } catch (e) { toast(erroAoBaixar(e, 'o arquivo'), 5000); return; }
+    }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url; link.target = '_blank'; link.rel = 'noopener';
+    if (a.tipo === 'documento') link.download = a.nome || ('arquivo.' + (/xml/.test(a.mime || '') ? 'xml' : 'pdf'));
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('[data-abrir-arq]');
+    if (b) { e.preventDefault(); abrirArquivoGuardado(b.dataset.abrirArq); }
+  });
+  function renderArquivos() {
+    $('arq-lista').innerHTML = Arq.itens.map(a => htmlArquivo(a, false)).join('');
+    $('arq-lista').classList.toggle('oculto', !Arq.itens.length);
+    $('arq-ia').classList.toggle('oculto', !Arq.itens.length);
+    $('arq-escolher-texto').textContent = Arq.itens.length ? 'Escolher mais um arquivo' : 'Escolher arquivo';
+    $('arq-salvar').disabled = !Arq.itens.length;
+    Rascunho.mudou();
+  }
+  async function abrirArquivo() {
+    const p = await Perfil.obter();
+    if (p && p.servidorAntigo) {
+      toast('O servidor ainda está na versão antiga e não lê arquivos. Avise o organizador para atualizar o Apps Script.', 6000);
+      return;
+    }
+    Arq.itens = [];
+    Arq.gps = null;
+    Arq.token = novoId();
+    const token = Arq.token;
+    renderArquivos();
+    mostrarTela('arquivo');
+    Rascunho.comecar(rascunhoArquivo());
+    obterLocalizacao().then(pos => { if (Arq.token === token) Arq.gps = pos; });
+  }
+  $('arq-input').onchange = async (e) => {
+    const lista = Array.from(e.target.files || []);
+    e.target.value = '';
+    for (const f of lista) {
+      const t = tipoDoArquivo(f);
+      if (t.proibido !== undefined) { await avisoArquivoProibido(t, f); continue; }
+      if (Arq.itens.length >= MAX_ARQS) { toast(`Dá para escolher até ${MAX_ARQS} arquivos num lançamento.`, 4000); break; }
+      if (f.size > LIMITE_ARQ) { toast(`“${f.name}” tem mais de 10 MB. Escolha um arquivo menor.`, 5000); continue; }
+      let blob = f;
+      if (t.tipo === 'foto') blob = await reduzirFoto(f);
+      const item = { id: novoId(), tipo: t.tipo, mime: t.tipo === 'foto' ? (blob.type || t.mime) : t.mime, blob, nome: String(f.name || '').slice(0, 120), tamanho: blob.size };
+      if (t.rotulo === 'PDF') item.paginas = await paginasPdf(f);
+      Arq.itens.push(item);
+    }
+    renderArquivos();
+  };
+  $('arq-lista').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tirar-arq]');
+    if (!b) return;
+    Arq.itens = Arq.itens.filter(a => a.id !== b.dataset.tirarArq);
+    renderArquivos();
+  });
+  $('arq-voltar').onclick = () => voltar();
+  $('arq-salvar').onclick = async () => {
+    if (!Arq.itens.length) return;
+    const agora = Date.now();
+    const gps = Arq.gps || {};
+    const l = {
+      id: Arq.token || novoId(), origem: 'arquivo', status: 'aguardando_ia', dataHora: agora, criadoEm: agora, alteradoEm: agora,
+      descricao: '', itens: [], valorTotal: null, categoria: '', meioPagamento: '', banco: '', titular: '', estabelecimento: '',
+      qrNota: '', fotosNota: Arq.itens.length, // o servidor espera todos os arquivos chegarem
+      lat: gps.lat != null ? gps.lat : null, lng: gps.lng != null ? gps.lng : null, precisao: gps.precisao != null ? gps.precisao : null,
+      sync: 'pendente', versaoBase: 0
+    };
+    $('arq-salvar').disabled = true;
+    try {
+      const ops = [['lancamentos', l]];
+      Arq.itens.forEach((a, i) => ops.push(['arquivos', {
+        id: a.id, lancamentoId: l.id, tipo: a.tipo, mime: a.mime, blob: a.blob, nome: a.nome, paginas: a.paginas || null,
+        tamanho: a.blob.size, criadoEm: agora + i, enviado: false
+      }]));
+      await Banco.gravarJunto(ops);
+    } catch (e) {
+      erroAoGravar(e);
+      $('arq-salvar').disabled = false;
+      return;
+    }
+    Rascunho.apagar();
+    toast(Arq.itens.length > 1 ? 'Arquivos salvos. A IA preenche o lançamento sozinha.' : 'Arquivo salvo. A IA preenche o lançamento sozinha.', 4000);
+    concluirEVoltar();
+    agendarSync(500);
+  };
+  function rascunhoArquivo() {
+    const id = 'arq:' + Arq.token;
+    return {
+      id, tela: 'arquivo',
+      estado: () => {
+        if ('arq:' + Arq.token !== id || !Arq.itens.length) return null;
+        return {
+          tipo: 'arquivo', titulo: 'Arquivo não salvo', icone: '📄', detalhe: Arq.itens.map(a => a.nome).filter(Boolean).join(', ').slice(0, 80) || plural(Arq.itens.length, '1 arquivo', '# arquivos'),
+          alvo: { loja: 'lancamentos', id: Arq.token },
+          dados: { gps: Arq.gps || null, token: Arq.token },
+          arquivos: Arq.itens.map(a => Object.assign({}, a))
+        };
+      }
+    };
+  }
+  async function restaurarArquivo(r) {
+    const d = r.dados || {};
+    await abrirArquivo();
+    if (telaAtual !== 'arquivo') return;
+    Arq.token = d.token || Arq.token;
+    Arq.gps = d.gps || null;
+    Arq.itens = r.arquivos.map(a => Object.assign({}, a));
+    renderArquivos();
+    Rascunho.comecar(rascunhoArquivo());
+    Rascunho.faixaRecuperado($('tela-arquivo').querySelector('.conteudo'));
+  }
+
+  // ------------------------------------------------------------------
   //  v17: rascunho dos lançamentos (o que está preenchido fica guardado sozinho)
   // ------------------------------------------------------------------
   function rascunhoForm() {
@@ -2509,6 +2860,7 @@
     if (r.tipo === 'lanc') await restaurarForm(r);
     else if (r.tipo === 'voz') await restaurarVoz(r);
     else if (r.tipo === 'foto') await restaurarFoto(r);
+    else if (r.tipo === 'arquivo') await restaurarArquivo(r); // v18
     else await Veiculos.restaurarRascunho(r);
   }
   async function descartarRascunho(id) {
@@ -2517,7 +2869,7 @@
     renderInicio();
   }
   // cada mudança nos formulários é guardada sozinha (as fotos e os áudios também)
-  ['tela-form', 'tela-voz', 'tela-foto'].forEach((t) => {
+  ['tela-form', 'tela-voz', 'tela-foto', 'tela-arquivo'].forEach((t) => {
     ['input', 'change', 'click'].forEach(ev => $(t).addEventListener(ev, () => Rascunho.mudou(), true));
   });
 
@@ -2589,11 +2941,24 @@
     if (!p || !p.token) { iniciarBoasVindas(motivoEntrada(p)); return; }
     renderConta(p);
     $('cfg-camera-sistema').checked = prefCameraSistema;
+    // v18: dados móveis (o celular que não diz o tipo de internet vem marcado, com a explicação)
+    $('cfg-dados-moveis').checked = Sync.usaDadosMoveis();
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    $('cfg-dados-nota').textContent = !Sync.dadosMoveisPadrao() ? ''
+      : (ios ? '📱 No iPhone, o app não consegue saber se é Wi-Fi ou dados móveis.' : '📱 Este aparelho não diz ao app se é Wi-Fi ou dados móveis.') +
+        ' Por isso esta opção já vem marcada. Desmarcada, o app só envia quando você tocar nas setas ⟳.';
+    $('cfg-dados-nota').classList.toggle('oculto', !Sync.dadosMoveisPadrao());
     mostrarTela('config', { empilhar });
     await renderInfo();
   }
 
   $('cfg-novidades').onclick = () => abrirNovidades();
+  $('cfg-dados-moveis').onchange = (e) => { // v18
+    Sync.definirDadosMoveis(e.target.checked);
+    toast(e.target.checked ? 'Pronto: o app envia sozinho também nos dados móveis.' : 'Pronto: o app envia sozinho só no Wi-Fi.');
+    if (e.target.checked) agendarSync(800);
+    atualizarIconeSync();
+  };
   $('cfg-camera-sistema').onchange = async (e) => {
     prefCameraSistema = e.target.checked;
     await Banco.gravarConfig('cameraSistema', prefCameraSistema);
@@ -3069,14 +3434,23 @@
     if (itens.length) {
       const soma = itens.reduce((s2, i) => s2 + (Number(i.valor) || 0), 0);
       corpo += `<div class="ver-secao">${l.origem === 'foto' ? 'Itens da nota' : 'Itens'}</div><div class="ver-caixa">` +
-        itens.map(i => { const q = textoQtdItem(i); return `<div class="ver-item"><div>${esc(i.nome || 'Item')}${q ? `<small>${esc(q)}</small>` : ''}</div><b>${i.valor != null ? brl(i.valor) : '—'}</b></div>`; }).join('') +
+        itens.map(i => { const q = textoQtdItem(i); return `<div class="ver-item"><div>${esc(i.nome || 'Item')}${q ? `<small>${esc(q)}</small>` : ''}${i.auto ? '<small class="auto18">🤖 incluído pelo app</small>' : ''}</div><b>${i.valor != null ? brl(i.valor) : '—'}</b></div>`; }).join('') +
         (itens.length > 1 ? `<div class="ver-item total"><div><b>Total</b></div><b>${brl(l.valorTotal != null ? l.valorTotal : Math.round(soma * 100) / 100)}</b></div>` : '') + '</div>';
     }
+    if (l.ajusteAuto) corpo += htmlAjuste(l); // v18
     if (l.transcricao) corpo += `<div class="ver-secao">O que você falou</div><div class="ver-caixa"><div class="ver-lin"><span>“${esc(l.transcricao)}”</span></div></div>`;
     const fotos = arqs.filter(a => a.tipo === 'foto');
     const audio = arqs.find(a => a.tipo === 'audio');
+    const docs = arqs.filter(a => a.tipo === 'documento'); // v18: PDF e XML
+    if (l.origem === 'arquivo' && (docs.length || fotos.length)) {
+      corpo += `<div class="ver-secao">${docs.length + fotos.length > 1 ? 'Arquivos' : 'Arquivo'}</div><div class="arq-lista ver-arqs">` +
+        docs.map(a => htmlArquivo(a, true)).join('') + '</div>';
+    } else if (docs.length) {
+      corpo += '<div class="ver-secao">Arquivos</div><div class="arq-lista ver-arqs">' + docs.map(a => htmlArquivo(a, true)).join('') + '</div>';
+    }
     if (fotos.length || audio) {
-      corpo += `<div class="ver-secao">${l.origem === 'foto' ? (fotos.length > 1 ? 'Fotos da nota' : 'Foto da nota') : (fotos.length ? 'Fotos e áudio' : 'Áudio')}</div>` +
+      if (l.origem !== 'arquivo') corpo += `<div class="ver-secao">${l.origem === 'foto' ? (fotos.length > 1 ? 'Fotos da nota' : 'Foto da nota') : (fotos.length ? 'Fotos e áudio' : 'Áudio')}</div>`;
+      corpo +=
         `<div class="ver-fotos" id="ver-fotos">${fotosVerHtml(fotos, 'ver-fotos')}` +
         (audio ? (audio.blob ? `<audio controls src="${urlDe(audio.blob)}" class="ver-audio"></audio>` : '<div class="audio">🎤 Áudio guardado no servidor</div>') : '') + '</div>';
     }
@@ -3314,6 +3688,7 @@
     folhaFiltro, limitesFiltro, filtroAtivo, botaoFiltrarHtml, avisoFiltroHtml, // V16
     dadosTela: () => dadosTela,
     erroAoGravar, avisar, quando, enviarAntes, // v17
+    tipoDoArquivo, reduzirFoto, htmlArquivo, avisoArquivoProibido, abrirArquivoGuardado, abrirListaRevisar, depoisDeRevisar, abrirLancamento, __addItem: addItem, // v18 (os dois últimos: testes)
     // v17: o lugar do aviso "Recuperado do jeito que estava" (rascunho.js)
     estaInstalado: () => estaInstalado()
   };

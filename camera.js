@@ -346,6 +346,101 @@ const Camera = (() => {
     return !!(estado && estado.fotoCap && (estado.fotoCap.fillLightMode || []).includes('flash'));
   }
 
+  // v18: a foto é o que aparece na tela (antes o "modo foto" do celular pegava uma área bem maior que a da tela)
+  // e sai na hora do toque (o "modo foto" levava ~1 s e, se a mão mexesse, a foto saía tremida).
+  /** A parte do vídeo que aparece na tela: o vídeo enche a tela (corta as bordas) e, com o zoom, só o meio. */
+  function areaVisivel(vw, vh) {
+    const v = $('camera-video');
+    const cw = v.clientWidth || vw;
+    const ch = v.clientHeight || vh;
+    const escala = Math.max(cw / vw, ch / vh) * ((estado && estado.zoom) || 1);
+    const w = Math.min(vw, cw / escala);
+    const h = Math.min(vh, ch / escala);
+    return { x: (vw - w) / 2, y: (vh - h) / 2, w, h };
+  }
+  /** Nitidez de um quadro (quanto mais contraste entre pontos vizinhos, mais nítido), numa cópia pequena. */
+  function nitidez(v, a, peq, ctx) {
+    const W = 200;
+    const H = Math.max(1, Math.round(W * a.h / a.w));
+    if (peq.width !== W) peq.width = W;
+    if (peq.height !== H) peq.height = H;
+    ctx.drawImage(v, a.x, a.y, a.w, a.h, 0, 0, W, H);
+    const d = ctx.getImageData(0, 0, W, H).data;
+    let soma = 0;
+    for (let y = 1; y < H; y++) {
+      for (let x = 1; x < W; x++) {
+        const i = (y * W + x) * 4;
+        const l = d[i] + d[i + 1] + d[i + 2];
+        const gx = l - (d[i - 4] + d[i - 3] + d[i - 2]);
+        const gy = l - (d[i - W * 4] + d[i - W * 4 + 1] + d[i - W * 4 + 2]);
+        soma += gx * gx + gy * gy;
+      }
+    }
+    return soma / (W * H);
+  }
+  function proximoQuadro(v) {
+    return new Promise((ok) => {
+      let feito = false;
+      const fim = () => { if (!feito) { feito = true; ok(); } };
+      if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(fim);
+      setTimeout(fim, 60);
+    });
+  }
+  /** O quadro mais nítido entre o do toque e os dos ~0,2 s seguintes, recortado do jeito que aparece na tela. */
+  async function quadroNitido(tempo = 220) {
+    const v = $('camera-video');
+    const vw = v.videoWidth;
+    const vh = v.videoHeight;
+    if (!vw || !vh) return null;
+    const a = areaVisivel(vw, vh);
+    const melhor = document.createElement('canvas');
+    melhor.width = Math.max(1, Math.round(a.w));
+    melhor.height = Math.max(1, Math.round(a.h));
+    const mctx = melhor.getContext('2d');
+    const peq = document.createElement('canvas');
+    const pctx = peq.getContext('2d', { willReadFrequently: true });
+    let melhorN = -1;
+    const fim = performance.now() + tempo;
+    for (let n = 0; n < 8; n++) {
+      let s = 0;
+      try { s = nitidez(v, a, peq, pctx); } catch (e) { s = 0; }
+      if (s > melhorN) { melhorN = s; mctx.drawImage(v, a.x, a.y, a.w, a.h, 0, 0, melhor.width, melhor.height); }
+      if (performance.now() >= fim) break;
+      await proximoQuadro(v);
+      if (!estado) return null;
+    }
+    peq.width = peq.height = 0;
+    const b = await new Promise(ok => melhor.toBlob(ok, 'image/jpeg', 0.92));
+    melhor.width = melhor.height = 0;
+    return b && b.size ? b : null;
+  }
+  /** Foto do "modo foto" (com o flash): recorta a mesma área que aparecia na tela. */
+  async function recortarComoNaTela(foto, vw, vh) {
+    try {
+      const img = await createImageBitmap(foto);
+      const pw = img.width;
+      const ph = img.height;
+      // a área do vídeo dentro da foto (o vídeo é o meio da foto, no formato dele)
+      let fw = pw;
+      let fh = pw * vh / vw;
+      if (fh > ph) { fh = ph; fw = ph * vw / vh; }
+      const k = fw / vw;
+      const a = areaVisivel(vw, vh);
+      const x = (pw - fw) / 2 + a.x * k;
+      const y = (ph - fh) / 2 + a.y * k;
+      const c = document.createElement('canvas');
+      c.width = Math.round(a.w * k);
+      c.height = Math.round(a.h * k);
+      c.getContext('2d').drawImage(img, x, y, a.w * k, a.h * k, 0, 0, c.width, c.height);
+      if (img.close) img.close();
+      const b = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.92));
+      c.width = c.height = 0;
+      return b && b.size ? b : foto;
+    } catch (e) {
+      return foto;
+    }
+  }
+
   async function capturar() {
     if (!estado || estado.ocupado || !estado.track) return;
     estado.ocupado = true;
@@ -354,23 +449,27 @@ const Camera = (() => {
     setTimeout(() => $('camera').classList.remove('piscar'), 180);
     let foto = null;
     const track = estado.track;
-    // com a lanterna ligada, a foto sai do próprio vídeo (o "takePhoto" desliga a luz em vários celulares)
-    if (!estado.lanterna && window.ImageCapture) {
-      const comFlash = estado.luz === 'flash' && estado.flash;
+    const v = $('camera-video');
+    const vw = v.videoWidth;
+    const vh = v.videoHeight;
+    // flash de verdade (celular sem lanterna): só o "modo foto" dispara o flash; a foto é recortada como na tela
+    if (estado.luz === 'flash' && estado.flash && window.ImageCapture) {
       try {
         const ic = new ImageCapture(track);
         foto = await Promise.race([
-          comFlash ? ic.takePhoto({ fillLightMode: 'flash' }) : ic.takePhoto(),
-          new Promise((_, falha) => setTimeout(() => falha(new Error('demorou')), comFlash ? 8000 : 5000))
+          ic.takePhoto({ fillLightMode: 'flash' }),
+          new Promise((_, falha) => setTimeout(() => falha(new Error('demorou')), 8000))
         ]);
       } catch (e) {
         foto = null;
       }
+      if (!estado || estado.track !== track) return;
+      if (foto && foto.size && vw && vh) foto = await recortarComoNaTela(foto, vw, vh);
     }
     if (!estado || estado.track !== track) return;
-    if (!foto || !foto.size) foto = await quadroDoVideo();
+    if (!foto || !foto.size) foto = await quadroNitido();
     if (!estado) return;
-    if (foto && estado.zoom > 1.01) foto = await recortarCentro(foto, estado.zoom);
+    if (!foto) foto = await quadroDoVideo();
     if (!estado) return;
     if (!foto) {
       estado.ocupado = false;

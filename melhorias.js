@@ -91,12 +91,13 @@ const Melhorias = (() => {
     75: 'Grupo: Você tem a receber / Você deve',
     76: 'Grupo: Cobrar (desligada)',
     77: 'Relatório: Pneus · Informar uma troca antiga',
-    78: 'Fotos do veículo (tiradas no cadastro, pela Galeria)' // v17
+    78: 'Fotos do veículo (tiradas no cadastro, pela Galeria)', // v17
+    79: 'Lançar por arquivo' // v18
   };
   const LISTA = { manutencao: 20, seguro: 23, ipva: 26, licenciamento: 28, multa: 30, outros: 32, galeria: 34 };
   const ITEM = { abastecimento: 19, manutencao: 21, seguro: 24, ipva: 27, licenciamento: 29, multa: 31, outros: 33, galeria: 35 };
   const TELAS_SIMPLES = {
-    inicio: 1, voz: 3, foto: 4, form: 5, config: 9, 'boas-vindas': 11, senha: 12, whatsapp: 13, removido: 14,
+    inicio: 1, voz: 3, foto: 4, arquivo: 79, form: 5, config: 9, 'boas-vindas': 11, senha: 12, whatsapp: 13, removido: 14,
     veiculos: 15, 'veiculo-form': 16, veiculo: 17, 'v-compartilhar': 36,
     lancamentos: 41, 'v-relatorio': 42, 'v-desempenho': 45, 'v-pneus': 62, lugares: 63, lugar: 64,
     grupos: 47, 'grupo-despesa': 52, 'grupo-pessoa': 53, 'grupo-relatorio': 54,

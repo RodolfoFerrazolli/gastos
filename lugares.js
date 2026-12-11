@@ -37,6 +37,41 @@ const Lugares = (() => {
       .replace(/\b(ltda|me|eireli|epp|s ?a|cia|comercio de|com)\b/g, ' ')
       .replace(/\s+/g, ' ').trim();
   }
+  /** v18: a chave do endereço: "R. Benedito Pires, 120 - Centro" e "Rua Benedito Pires 120" são o mesmo. */
+  function chaveEndereco(t) {
+    let x = String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+      .replace(/\b(n[oº°]|num|numero)\.?\s*(?=\d)/g, ' ')
+      .replace(/\br\.?(?=\s)/g, 'rua').replace(/\bav\.?(?=\s)/g, 'avenida').replace(/\bal\.?(?=\s)/g, 'alameda')
+      .replace(/\bpca\.?(?=\s)|\bpc\.?(?=\s)/g, 'praca').replace(/\brod\.?(?=\s)/g, 'rodovia').replace(/\best\.?(?=\s)/g, 'estrada')
+      .replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const m = /^(.*?\b\d+)\b/.exec(x); // até o número (o bairro, a cidade e o CEP podem vir ou não)
+    return m ? m[1] : x;
+  }
+  function mesmoEndereco(a, b) { const x = chaveEndereco(a); return !!x && x === chaveEndereco(b); }
+  /** v18: nomes parecidos ("Oficina do Zé" e "Oficina Zé"), mas não iguais. */
+  function parecidos(a, b) {
+    const x = normalizar(a);
+    const y = normalizar(b);
+    if (!x || !y || x === y) return false;
+    const sem = (t) => t.replace(/\b(do|da|de|dos|das|e|o|a)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    if (sem(x) === sem(y)) return true;
+    if (x.length >= 5 && y.length >= 5 && (x.includes(y) || y.includes(x))) return true;
+    // v18: as palavras que contam são as mesmas ("Rest. Sabor Caseiro" e "Restaurante Sabor Caseiro")
+    const GERAIS = /^(restaurante|rest|lanchonete|bar|posto|auto|oficina|mecanica|mec|ltda|me|eireli|comercio|com|de|do|da|dos|das|e|o|a)$/;
+    const palavras = (t) => t.split(/[^a-z0-9]+/).filter(p => p.length >= 3 && !GERAIS.test(p));
+    const px = palavras(x), py = palavras(y);
+    if (px.length && py.length) {
+      const [menor, maior] = px.length <= py.length ? [px, py] : [py, px];
+      if (menor.join('').length >= 5 && menor.every(p => maior.includes(p))) return true;
+    }
+    if (Math.min(x.length, y.length) < 6) return false;
+    const d = Array.from({ length: x.length + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= y.length; j++) d[0][j] = j;
+    for (let i = 1; i <= x.length; i++) for (let j = 1; j <= y.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+    }
+    return d[x.length][y.length] <= 2;
+  }
   const ehCoord = (t) => /^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$/.test(String(t || ''));
   function nomeDoLocal(local) { return !local || ehCoord(local) ? '' : String(local).split(' — ')[0].trim(); }
   function enderecoDoLocal(local) { const p = String(local || '').split(' — '); return p.length > 1 ? p.slice(1).join(' — ').trim() : ''; }
@@ -75,9 +110,9 @@ const Lugares = (() => {
       lista.push({
         nome: String(l.estabelecimento).trim(), chave: normalizar(l.estabelecimento), cat: catDeLanc(l), cnpj: l.cnpj || '',
         lat: l.lat != null ? Number(l.lat) : null, lng: l.lng != null ? Number(l.lng) : null,
-        gpsDaFoto: l.origem === 'foto' && l.enderecoDe !== 'mapa', // GPS de onde a foto foi tirada (pode não ser o lugar)
+        gpsDaFoto: (l.origem === 'foto' || l.origem === 'arquivo') && l.enderecoDe !== 'mapa', // GPS de onde a foto foi tirada (pode não ser o lugar)
         endereco: l.enderecoDe === 'nota' || l.enderecoDe === 'mapa' ? l.endereco || '' : '',
-        data: d ? App().chaveDia(d.getTime()) : '', tipo: 'lanc', id: l.id
+        data: d ? App().chaveDia(d.getTime()) : '', tipo: 'lanc', id: l.id, quando: l.criadoEm || l.dataHora || 0
       });
     });
     (await Banco.todos('registros')).forEach((r) => {
@@ -87,7 +122,8 @@ const Lugares = (() => {
       if (!cat || r.excluirPendente || r.meu === false || !veic.has(r.veiculoId) || !nome) return;
       lista.push({
         nome, chave: normalizar(nome), cat, cnpj: r.cnpj || '', lat: r.lat != null ? Number(r.lat) : null, lng: r.lng != null ? Number(r.lng) : null,
-        endereco: enderecoDoLocal(r.local), data: r.data || '', tipo: 'reg', id: r.id, combustivel: r.combustivel || '', precoLitro: r.precoLitro
+        endereco: enderecoDoLocal(r.local), data: r.data || '', tipo: 'reg', id: r.id, combustivel: r.combustivel || '', precoLitro: r.precoLitro,
+        quando: r.criadoEm || 0
       });
     });
     return lista.filter(u => u.chave).sort((a, b) => (a.data || '').localeCompare(b.data || ''));
@@ -113,38 +149,59 @@ const Lugares = (() => {
 
   async function indice() {
     if (cache) return cache;
-    const gs = (await carregar()).filter(g => !g.excluido).map(g => Object.assign({}, g, {
-      guardado: true, usos: [], chaves: new Set([normalizar(g.nome)].concat((g.apelidos || []).map(normalizar)).filter(Boolean))
+    const todosGuardados = await carregar();
+    const chavesDe = (g) => new Set([normalizar(g.nome)].concat((g.apelidos || []).map(normalizar)).filter(Boolean));
+    // v18: os excluídos (os lançamentos de antes não trazem o lugar de volta) e os juntados (os lançamentos vão para o outro)
+    const exc = todosGuardados.filter(g => g.excluido).map(g => Object.assign({}, g, { chaves: chavesDe(g) }));
+    const gs = todosGuardados.filter(g => !g.excluido).map(g => Object.assign({}, g, {
+      guardado: true, usos: [], chaves: chavesDe(g), apel: new Set((g.apelidos || []).map(normalizar).filter(Boolean))
     }));
     const porCnpj = new Map();
     gs.forEach((g) => { if (g.cnpj) porCnpj.set(g.cnpj, g); });
-    (await usos()).forEach((u) => {
+    const maisUsado = (l) => l.slice().sort((a, b) => b.usos.length - a.usos.length)[0];
+    for (const u of await usos()) {
       let g = u.cnpj ? porCnpj.get(u.cnpj) : null;
       if (!g) {
-        let cands = gs.filter(x => x.categoria === u.cat && x.chaves.has(u.chave) && (!u.cnpj || !x.cnpj));
-        // o mesmo nome em lugares diferentes (ex.: duas lojas da mesma rede): o GPS separa (mais de 1 km = outro lugar)
-        if (cands.length && temPonto(u) && !u.gpsDaFoto) {
-          const comD = cands.map((c) => { const p = pontoDe(c); return { c, d: p ? distancia(u, p) : null }; });
-          const perto = comD.filter(x => x.d !== null && x.d <= 1000).sort((a, b) => a.d - b.d);
-          if (perto.length) g = perto[0].c;
-          else if (comD.every(x => x.d !== null)) cands = []; // todos longe daqui: é outro lugar
-          else g = comD.find(x => x.d === null).c; // um deles ainda não tem ponto
+        const x = exc.find(e => e.categoria === u.cat && e.chaves.has(u.chave) && (!u.endereco || !e.endereco || mesmoEndereco(u.endereco, e.endereco)));
+        if (x && x.juntadoEm) g = gs.find(y => y.id === x.juntadoEm) || null;
+        else if (x && (u.quando || 0) <= (x.alteradoEm || 0)) continue; // excluído pela pessoa
+      }
+      if (!g) {
+        const cands = gs.filter(x => x.categoria === u.cat && x.chaves.has(u.chave) && (!u.cnpj || !x.cnpj));
+        const porApelido = cands.filter(x => x.apel && x.apel.has(u.chave)); // juntado pela pessoa: vale sempre
+        if (porApelido.length) g = porApelido[0];
+        else if (cands.length) {
+          if (u.endereco) {
+            // v18: o mesmo nome em outro endereço é outro lugar (ex.: duas lojas da mesma rede); o GPS não separa mais
+            g = cands.find(c => c.endereco && mesmoEndereco(c.endereco, u.endereco)) || null;
+            if (!g) { const sem = cands.filter(c => !c.endereco); if (sem.length) g = maisUsado(sem); }
+          } else if (cands.length === 1) {
+            g = cands[0];
+          } else {
+            // várias lojas com o mesmo nome e o lançamento sem endereço: a mais perto pelo GPS, senão a mais usada
+            if (temPonto(u) && !u.gpsDaFoto) {
+              const perto = cands.map((c) => { const p = pontoDe(c); return { c, d: p ? distancia(u, p) : null }; })
+                .filter(z => z.d !== null && z.d <= 1000).sort((a, b) => a.d - b.d);
+              if (perto.length) g = perto[0].c;
+            }
+            if (!g) g = maisUsado(cands);
+          }
         }
-        if (!g && cands.length) g = cands.slice().sort((a, b) => b.usos.length - a.usos.length)[0]; // sem GPS: o que tem mais lançamentos
       }
       if (!g) {
         let id = u.cnpj ? 'c:' + u.cnpj : 'v:' + u.cat + ':' + u.chave;
         if (gs.some(x => x.id === id)) { let n = 2; while (gs.some(x => x.id === id + ':' + n)) n++; id += ':' + n; }
-        g = { id, nome: u.nome, categoria: u.cat, cnpj: u.cnpj || '', endereco: '', lat: null, lng: null,
+        g = { id, nome: u.nome, categoria: u.cat, cnpj: u.cnpj || '', endereco: u.endereco || '', lat: null, lng: null,
           favorito: null, apelidos: [], guardado: false, usos: [], chaves: new Set([u.chave]) };
         gs.push(g);
         if (u.cnpj) porCnpj.set(u.cnpj, g);
       } else {
         if (u.cnpj && !g.cnpj) { g.cnpj = u.cnpj; porCnpj.set(u.cnpj, g); }
+        if (!g.endereco && u.endereco) g.endereco = u.endereco; // aprende o endereço
         g.chaves.add(u.chave);
       }
       g.usos.push(u);
-    });
+    }
     gs.forEach((g) => {
       const us = g.usos;
       g.qtd = us.length;
@@ -208,6 +265,71 @@ const Lugares = (() => {
     let g = lista.length === 1 ? lista[0] : lista.find(x => temPonto(x) && distancia(x, ponto) <= RAIO * 2) || null;
     if (!g) g = { id: '', nome, categoria: cat, endereco: '', lat: null, lng: null, cnpj: '', favorito: null, nomes: [], guardado: false };
     return guardar(g, { lat: ponto.lat, lng: ponto.lng, pontoManual: true, endereco: ponto.endereco || g.endereco || '' });
+  }
+
+  // ------------------------------------------------------------------
+  //  v18: excluir, juntar e não deixar cadastrar igual (mesmo nome e mesmo endereço)
+  // ------------------------------------------------------------------
+  /** Exclui o lugar das listas (os lançamentos continuam, com o nome escrito neles). */
+  async function excluir(id) {
+    const g = await porId(id);
+    if (!g) return false;
+    await guardar(g, { excluido: true, apelidos: (g.apelidos || []).concat(g.nomes || []) });
+    return true;
+  }
+  /** Junta o lugar "deId" no "paraId": os lançamentos de um passam a contar no outro; nada é apagado. */
+  async function juntar(deId, paraId) {
+    const de = await porId(deId);
+    const para = await porId(paraId);
+    if (!de || !para || de.id === para.id) return false;
+    const nomes = [de.nome].concat(de.apelidos || [], de.nomes || []);
+    const destino = await guardar(para, { apelidos: (para.apelidos || []).concat(para.nomes || [], nomes),
+      endereco: para.endereco || de.endereco || '', favorito: para.favorito != null ? para.favorito : (de.favorito === true ? true : null) });
+    invalidar();
+    const de2 = await porId(deId);
+    if (de2) await guardar(de2, { excluido: true, juntadoEm: destino.id, apelidos: nomes });
+    invalidar();
+    return destino;
+  }
+  /**
+   * Antes de cadastrar (ou salvar) um lugar: { igual: g } quando já existe um com o mesmo nome e o mesmo endereço
+   * (ou a menos de 50 m, ou os dois sem endereço); { parecido: g } quando o nome é parecido no mesmo lugar, ou é o
+   * mesmo nome e um dos dois não tem endereço. Sem problema: null.
+   */
+  async function checarNovo({ nome, cat, endereco = '', ponto = null, excetoId = '' }) {
+    const lista = (await indice()).filter(g => g.categoria === cat && g.id !== excetoId);
+    const k = normalizar(nome);
+    if (!k) return null;
+    const perto = (g) => !!(ponto && temPonto(ponto) && temPonto(g) && distancia(ponto, g) <= 50);
+    const mesmoLugar = (g) => (endereco && g.endereco && mesmoEndereco(endereco, g.endereco)) || perto(g);
+    for (const g of lista) {
+      const igualNome = g.chaves && g.chaves.has(k);
+      if (igualNome && (mesmoLugar(g) || (!endereco && !g.endereco && !perto(g) && !(ponto && temPonto(g))))) return { igual: g };
+    }
+    for (const g of lista) {
+      const igualNome = g.chaves && g.chaves.has(k);
+      if (igualNome && (!endereco || !g.endereco)) return { parecido: g };
+      if (!igualNome && parecidos(nome, g.nome) && mesmoLugar(g)) return { parecido: g };
+    }
+    return null;
+  }
+  /** O aviso de "já existe" / "é o mesmo?". Devolve 'usar' (usar o que já existe), 'cadastrar' ou null (voltar). */
+  async function perguntarDuplicado(r, nomeNovo, info) {
+    const g = r.igual || r.parecido;
+    const caixa = `<div class="dlg-lugar"><b>${g.fav ? '⭐ ' : ''}${esc(g.nome)}</b>${g.endereco ? `<small>${esc(g.endereco)}</small>` : '<small>sem endereço</small>'}</div>`;
+    const tipo = info.singular.toLowerCase();
+    const artigo = info.k === 'oficina' ? 'a' : 'o';
+    if (r.igual) {
+      return App().escolher(`<h2 class="aviso">⚠️ ${artigo === 'a' ? 'Essa' : 'Esse'} ${esc(tipo)} já existe</h2>${caixa}` +
+        '<p>Não dá para cadastrar outro lugar com o <b>mesmo nome</b> e o <b>mesmo endereço</b>.</p>', [
+        { valor: null, texto: 'Voltar' },
+        { valor: 'usar', texto: 'Usar ' + (artigo === 'a' ? 'essa' : 'esse'), classe: 'primario' }
+      ], { html: true });
+    }
+    return App().escolher(`<h2>É ${artigo} mesm${artigo} ${esc(tipo)}?</h2><p>Você escreveu <b>“${esc(nomeNovo)}”</b>. Já existe:</p>${caixa}`, [
+      { valor: 'usar', texto: `É ${artigo} mesm${artigo}: usar “${g.nome}”`, classe: 'primario' },
+      { valor: 'cadastrar', texto: `É outr${artigo}: cadastrar “${nomeNovo}”` }
+    ], { html: true, coluna: true });
   }
 
   // ------------------------------------------------------------------
@@ -547,10 +669,11 @@ const Lugares = (() => {
     const lista = await daCategoria(T.cat);
     const info = infoCat(T.cat);
     let h = '<div class="cats" role="tablist">' + cats.map(c => { const i = infoCat(c.k); return `<button type="button" role="tab" class="cat${c.k === T.cat ? ' ativa' : ''}" data-cat="${esc(c.k)}">${i.ic} ${esc(i.nome)} ${c.n}</button>`; }).join('') + '</div>';
-    h += '<p class="nota-lugares">Um lugar vira favorito ⭐ sozinho quando tem <b>mais de 3</b> lançamentos. Toque num lugar para mudar o nome, o endereço ou a categoria.</p>';
+    h += '<p class="nota-lugares">Toque num lugar para mudar o nome ou o endereço, <b>juntar com outro</b> (quando o mesmo lugar aparece duas vezes) ou <b>excluir</b>. ' +
+      'Um lugar vira favorito ⭐ sozinho quando tem mais de 3 lançamentos.</p>';
     const linha = (g) => {
       const u = infoCat(g.categoria);
-      const meta = `${g.qtd} ${g.qtd === 1 ? u.um : u.varios}${g.ultima ? (g.qtd === 1 ? ' · em ' : ' · o último em ') + dataBR(g.ultima) : ''}`;
+      const meta = `${g.qtd} ${g.qtd === 1 ? u.um : u.varios}${g.ultima ? (g.qtd === 1 ? ' · em ' : (u.k === 'oficina' ? ' · a última em ' : ' · o último em ')) + dataBR(g.ultima) : ''}`;
       const situ = temPonto(g) ? `<span class="ok">📍 ${esc(g.endereco || 'Lugar marcado no mapa')}</span>`
         : g.endereco ? `<span>${esc(g.endereco)}</span> · <span class="sem">sem o ponto no mapa</span>` : '<span class="sem">⚠️ Lugar ainda não marcado</span>';
       return `<div class="lugar" data-abrir-lugar="${esc(g.id)}" role="button" tabindex="0">` +
@@ -562,7 +685,7 @@ const Lugares = (() => {
     const outros = lista.filter(g => !g.fav);
     if (!lista.length) h += `<div class="vazio">Nenhum lugar de ${esc(info.nome.toLowerCase())} ainda. Eles aparecem aqui conforme você lança.</div>`;
     if (favs.length) h += '<div class="secao-lugares">Favoritos</div>' + favs.map(linha).join('');
-    if (outros.length) h += `<div class="secao-lugares">${favs.length ? 'Outros' : 'Os'} ${esc(info.nome.toLowerCase())} que você já usou</div>` + outros.map(linha).join('');
+    if (outros.length) h += `<div class="secao-lugares">${favs.length ? (info.k === 'oficina' ? 'Outras' : 'Outros') : (info.k === 'oficina' ? 'As' : 'Os')} ${esc(info.nome.toLowerCase())} que você já usou</div>` + outros.map(linha).join('');
     $('lg-corpo').innerHTML = h;
     return true;
   }
@@ -601,6 +724,12 @@ const Lugares = (() => {
     $('lu-apelidos').innerHTML = ap.length ? `Também contam como este lugar os lançamentos com o nome ${ap.slice(0, 5).map(n => `<b>“${esc(n)}”</b>`).join(', ')}.` : '';
     $('lu-apelidos').classList.toggle('oculto', !ap.length);
     $('lu-ponto').textContent = T.ponto ? (g.pontoAprendido ? '📍 Lugar aprendido pelo GPS dos seus lançamentos.' : '📍 Lugar marcado no mapa.') : '⚠️ Lugar ainda não marcado no mapa.';
+    // v18: juntar e excluir
+    const a = u.k === 'oficina' ? 'a' : 'o';
+    const tipo = (u.k === 'posto' || u.k === 'oficina') ? u.singular.toLowerCase() : 'lugar';
+    const art = (u.k === 'posto' || u.k === 'oficina') ? a : 'o';
+    $('lu-juntar').textContent = `🔗 Juntar com outr${art} ${tipo}`;
+    $('lu-excluir').textContent = `🗑️ Excluir est${art === 'a' ? 'a' : 'e'} ${tipo}`;
     setTimeout(() => miniMapa(Object.assign({}, g, T.ponto || {})), 60);
     return true;
   }
@@ -610,6 +739,14 @@ const Lugares = (() => {
     if (!g) return;
     const nome = $('lu-nome').value.replace(/\s+/g, ' ').trim();
     if (!nome) { toast('Escreva o nome do lugar.'); return; }
+    // v18: não deixa ficar igual a outro (mesmo nome e mesmo endereço): aí é para juntar
+    const dup = await checarNovo({ nome, cat: $('lu-cat').value, endereco: $('lu-end').value.trim(), ponto: T.ponto, excetoId: g.id });
+    if (dup && dup.igual) {
+      await App().escolher(`<h2 class="aviso">⚠️ Já existe um lugar igual</h2><div class="dlg-lugar"><b>${esc(dup.igual.nome)}</b>` +
+        `<small>${esc(dup.igual.endereco || 'sem endereço')}</small></div><p>Não dá para ter dois lugares com o mesmo nome e o mesmo endereço. ` +
+        'Se for o mesmo lugar, use <b>Juntar</b>.</p>', [{ valor: null, texto: 'Entendi', classe: 'primario' }], { html: true });
+      return;
+    }
     const apelidos = (g.apelidos || []).concat(g.nomes || []);
     if (normalizar(nome) !== normalizar(g.nome)) apelidos.push(g.nome); // os lançamentos com o nome antigo continuam contando
     const fav = $('lu-fav').checked;
@@ -619,6 +756,58 @@ const Lugares = (() => {
     await guardar(g, m);
     T.alterado = false;
     toast('Lugar salvo');
+    App().voltar();
+    App().agendarSync(800);
+  }
+
+  /** v18: "Juntar com outro": a pessoa escolhe com qual. */
+  async function abrirJuntar() {
+    const g = await porId(T.id);
+    if (!g) return;
+    const outros = ordenar((await indice()).filter(x => x.categoria === g.categoria && x.id !== g.id));
+    const u = infoCat(g.categoria);
+    if (!outros.length) { toast('Não tem outro lugar desta categoria para juntar.'); return; }
+    let escolhido = outros[0].id;
+    const linha = (x) => `<button class="junt-lin${x.id === escolhido ? ' marcado' : ''}" type="button" data-junt="${esc(x.id)}"><span class="r"></span><span>` +
+      `<b>${x.fav ? '⭐ ' : ''}${esc(x.nome)}</b><small>${esc(x.endereco || 'sem endereço')}</small>` +
+      `<small>${x.qtd} ${x.qtd === 1 ? u.um : u.varios}${x.ultima ? (x.qtd === 1 ? ' · em ' : (u.k === 'oficina' ? ' · a última em ' : ' · o último em ')) + dataBR(x.ultima) : ''}</small></span></button>`;
+    App().abrirDialogo('<div class="fundo-dialogo folha-fundo"><div class="dialogo g-folha posto-folha" role="dialog"><div class="puxador"></div>' +
+      `<h3>Juntar com qual?</h3><p class="sub">“${esc(g.nome)}” (${g.qtd} ${g.qtd === 1 ? u.um : u.varios}) vai virar parte do lugar que você escolher.</p>` +
+      `<div id="junt-lista">${outros.map(linha).join('')}</div>` +
+      `<div class="junt-exp">Depois de juntar: ${g.qtd === 1 ? `${esc(u.um)} de` : `${g.qtd} ${esc(u.varios)} de`} “${esc(g.nome)}” passa${g.qtd === 1 ? '' : 'm'} a contar no lugar escolhido, e o nome “${esc(g.nome)}” continua sendo reconhecido como ele. Nada é apagado.</div>` +
+      '<div class="botoes"><button class="botao" type="button" id="junt-nao">Cancelar</button><button class="botao primario" type="button" id="junt-sim">🔗 Juntar</button></div></div></div>',
+    () => { /* só fecha */ }, { fora: true });
+    $('junt-lista').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-junt]');
+      if (!b) return;
+      escolhido = b.dataset.junt;
+      $('junt-lista').querySelectorAll('.junt-lin').forEach(x => x.classList.toggle('marcado', x.dataset.junt === escolhido));
+    });
+    $('junt-nao').onclick = () => App().fecharDialogo();
+    $('junt-sim').onclick = async () => {
+      const alvo = outros.find(x => x.id === escolhido);
+      App().fecharDialogo();
+      const r = await juntar(g.id, escolhido);
+      if (!r) { toast('Não foi possível juntar. Tente de novo.'); return; }
+      T.alterado = false;
+      toast(`Pronto: “${g.nome}” agora conta em “${alvo ? alvo.nome : r.nome}”.`, 4000);
+      App().voltar();
+      App().agendarSync(800);
+    };
+  }
+  async function excluirLugar() {
+    const g = await porId(T.id);
+    if (!g) return;
+    const u = infoCat(g.categoria);
+    const r = await App().escolher('<h2>Excluir este lugar?</h2>' +
+      `<div class="dlg-lugar"><b>${esc(g.nome)}</b><small>${esc(g.endereco || 'sem endereço')}</small></div>` +
+      (g.qtd ? `<p>${g.qtd === 1 ? `O ${esc(u.um)} lançado com ele <b>continua</b>` : `Os ${g.qtd} ${esc(u.varios)} lançados com ele <b>continuam</b>`}, com o nome escrito. O lugar só sai das listas.</p>` +
+        '<p class="dica">Se você lançar de novo com esse nome, ele volta.</p>' : '<p>Ele sai das listas.</p>'),
+    [{ valor: null, texto: 'Cancelar' }, { valor: 'sim', texto: '🗑️ Excluir', classe: 'vermelho-cheio' }], { html: true });
+    if (r !== 'sim') return;
+    await excluir(g.id);
+    T.alterado = false;
+    toast(`“${g.nome}” saiu das listas.`);
     App().voltar();
     App().agendarSync(800);
   }
@@ -658,6 +847,8 @@ const Lugares = (() => {
     $('lg-voltar').onclick = () => App().voltar();
     $('lu-voltar').onclick = () => App().voltar();
     $('lu-salvar').onclick = salvarLugar;
+    $('lu-juntar').onclick = abrirJuntar; // v18
+    $('lu-excluir').onclick = excluirLugar; // v18
     ['lu-nome', 'lu-cat', 'lu-end', 'lu-fav'].forEach((id) => {
       $(id).addEventListener('input', () => { T.alterado = true; });
       $(id).addEventListener('change', () => { T.alterado = true; });
@@ -695,6 +886,7 @@ const Lugares = (() => {
   return {
     ehTela, ir, mostrar, podeSair, aoSincronizar, invalidar, sincronizar, pendentes,
     indice, daCategoria, porId, perto, doNome, guardar, marcarPontoDoNome, pontoPeloNome, talvezGuardarPonto,
+    excluir, juntar, checarNovo, perguntarDuplicado, mesmoEndereco, // v18
     escolherNoMapa, mapaAberto, fecharMapa: () => fecharMapa(null), chipsHtml, infoCat, catDeLanc, catDeReg, nomeDoLocal, temPonto,
     enderecoDoLocal, textoDistancia, distancia, dataBR, // V14: o campo do posto/oficina
     diagnostico, // V16: vai junto no pedido do 🐞

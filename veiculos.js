@@ -1135,6 +1135,8 @@ const Veiculos = (() => {
         `<div class="ver-fotos" id="ver-fotos">${App().fotosVerHtml(fotos, 'ver-fotos')}` +
         audios.map(a => a.blob ? `<audio controls src="${App().urlDe(a.blob)}" class="ver-audio"></audio>` : '<div class="audio">🎤 Áudio guardado no servidor</div>').join('') + '</div>';
     }
+    const docs = arqs.filter(a => a.tipo === 'documento'); // v18: a nota da oficina em PDF ou XML
+    if (docs.length) corpo += '<div class="ver-secao">Arquivos</div><div class="arq-lista ver-arqs">' + docs.map(a => App().htmlArquivo(a, true)).join('') + '</div>';
     const pode = podeAlterar(r, v);
     corpo += App().rodapeVer(pode, 'Só quem lançou (ou o dono do veículo) pode alterar.');
     return { titulo: t.nome, sub: nomeVeiculo(v), corpo, podeEditar: pode, editar: () => ir('v-registro', { registroId: id }) };
@@ -1387,7 +1389,7 @@ const Veiculos = (() => {
       modo, r, veiculo: v, token: novoId(),
       outros: (await gastosDo(v.id)).filter(x => x.id !== r.id),
       arquivos,
-      fotosNovas: [], removerIds: [], audiosNovos: [], alterado: false,
+      fotosNovas: [], removerIds: [], audiosNovos: [], alterado: false, notaOficina: [], // v18: a nota da oficina
       // valores que o app pôs sozinho (a leitura da IA pode trocar); o que a pessoa digita sai daqui
       auto: new Set(modo === 'novo' ? ['data', 'precoLitro', 'local', 'tanqueCheio'] : (r.status === 'aguardando_ia' ? (r.automaticos || []) : [])),
       // V6: valores que a IA leu (uma leitura nova, com mais áudios ou fotos, pode trocar); o que a pessoa digita sai daqui
@@ -1433,11 +1435,12 @@ const Veiculos = (() => {
       estado: () => {
         if (VR !== meu || !VR || VR.somenteLeitura) return null;
         const gravando = Gravador.gravando();
-        if (!(VR.alterado || VR.fotosNovas.length || VR.audiosNovos.length || gravando)) return null;
+        if (!(VR.alterado || VR.fotosNovas.length || VR.audiosNovos.length || gravando || (VR.notaOficina || []).length)) return null;
         const r = JSON.parse(JSON.stringify(VR.r));
         if ($('vr-conteudo').querySelector('#vr-data')) lerCamposDoForm(r);
         const arquivos = VR.fotosNovas.map(f => ({ id: f.id, tipo: 'foto', blob: f.blob, qr: f.qr || '' }))
-          .concat(VR.audiosNovos.map(a => ({ id: a.id, tipo: 'audio', blob: a.blob, mime: a.mime, duracao: a.duracao })));
+          .concat(VR.audiosNovos.map(a => ({ id: a.id, tipo: 'audio', blob: a.blob, mime: a.mime, duracao: a.duracao })))
+          .concat((VR.notaOficina || []).map(a => ({ id: a.id, tipo: a.tipo, blob: a.blob, mime: a.mime, nome: a.nome, oficina: true }))); // v18
         if (gravando && VR.gravandoId) {
           const p = Gravador.parcial();
           if (p) arquivos.push({ id: VR.gravandoId, tipo: 'audio', blob: p.blob, mime: p.blob.type || 'audio/webm', duracao: p.duracao });
@@ -1509,7 +1512,9 @@ const Veiculos = (() => {
     VR.ia = new Set(d.ia || []);
     VR.calc = Object.assign(VR.calc, d.calc || {});
     VR.totalAuto = !!d.totalAuto;
-    VR.fotosNovas = rs.arquivos.filter(a => a.tipo === 'foto').map(a => ({ id: a.id, blob: a.blob, qr: a.qr || '' }));
+    VR.fotosNovas = rs.arquivos.filter(a => a.tipo === 'foto' && !a.oficina).map(a => ({ id: a.id, blob: a.blob, qr: a.qr || '' }));
+    VR.notaOficina = rs.arquivos.filter(a => a.oficina).map(a => ({ id: a.id, tipo: a.tipo, blob: a.blob, mime: a.mime || a.blob.type, nome: a.nome || '' })); // v18
+    renderNotaOficina();
     VR.audiosNovos = rs.arquivos.filter(a => a.tipo === 'audio').map(a => ({ id: a.id, blob: a.blob, duracao: a.duracao || 1, mime: a.mime || a.blob.type || 'audio/webm' }));
     if (VR.audiosNovos.length) VR.r.lerVoz = true;
     montarFormRegistro();
@@ -1587,7 +1592,12 @@ const Veiculos = (() => {
         break;
       case 'manutencao':
         // V11: nome (opcional) e os itens: quantidade × valor de cada; o total acompanha a soma até a pessoa mudar
+        // v18: a IA lê a nota da oficina (foto, PDF ou o XML da nota) e preenche os campos vazios
         html = campoDataHtml() + HTML_KM +
+          '<div class="ler-nota" id="vr-ler-oficina"><b>🧾 Tem a nota da oficina?</b><small class="dica">A IA lê e preenche os serviços, as peças e o total.</small>' +
+          '<div class="linha-botoes botoes-foto"><button class="botao pequeno" type="button" id="vr-oficina-foto">📷 Tirar foto</button>' +
+          '<label class="botao pequeno arquivo">📄 Arquivo<input type="file" multiple id="vr-oficina-arq" accept="application/pdf,.pdf,image/*,.xml,text/xml,application/xml,.doc,.docx,.xls,.xlsx"></label></div>' +
+          '<div class="arq-lista oculto" id="vr-oficina-lista"></div><div id="vr-oficina-res"></div></div>' +
           '<label for="vr-descricao">Nome da manutenção <small class="opcional">(opcional)</small></label>' +
           '<textarea id="vr-descricao" rows="1" class="cresce" autocapitalize="sentences" placeholder="Ex.: Revisão dos 115 mil km"></textarea>' +
           '<label>Serviços e peças <small class="opcional">(quantidade × valor de cada)</small></label><div id="vr-itens"></div>' +
@@ -1623,6 +1633,7 @@ const Veiculos = (() => {
         break;
     }
     if (VR.somenteLeitura) {
+      html = html.replace(/<div class="ler-nota" id="vr-ler-oficina">[\s\S]*?<div id="vr-oficina-res"><\/div><\/div>/, ''); // v18: só quem pode alterar lê a nota
       html = `<div class="nota-autor">👤 Lançado por <b>${esc(VR.autor)}</b>. Só quem lançou (ou o dono do veículo) pode alterar ou excluir.</div>` + html;
     } else {
       if (VR.autor) html = `<div class="nota-autor">👤 Lançado por <b>${esc(VR.autor)}</b>.</div>` + html;
@@ -1960,10 +1971,10 @@ const Veiculos = (() => {
     return cat === 'posto'
       ? { o: 'o posto', seu: 'Nenhum posto seu aqui', qual: 'Qual posto?', sub: 'Os seus postos: os que você já usou ou cadastrou. O preço é o último que você pagou lá.',
         fav: '⭐ Favoritos', outros: 'Outros postos que você já usou', novo: 'Cadastrar novo posto', nome: 'Nome do posto', ex: 'Ex.: Posto Ipiranga Centro', esteja: 'no posto',
-        ondeFica: 'Onde fica o posto?', aqui: 'Cadastrar o posto aqui', jaTem: 'Você já tem um posto com esse nome: ele ficou escolhido.' }
+        ondeFica: 'Onde fica o posto?', aqui: 'Cadastrar o posto aqui', jaTem: 'Você já tem um posto com esse nome: ele ficou escolhido.', gerenciar: 'Gerenciar postos' }
       : { o: 'a oficina', seu: 'Nenhuma oficina sua aqui', qual: 'Qual oficina?', sub: 'As suas oficinas: as que você já usou ou cadastrou.',
         fav: '⭐ Favoritas', outros: 'Outras oficinas que você já usou', novo: 'Cadastrar nova oficina', nome: 'Nome da oficina', ex: 'Ex.: Oficina do Zé', esteja: 'na oficina',
-        ondeFica: 'Onde fica a oficina?', aqui: 'Cadastrar a oficina aqui', jaTem: 'Você já tem uma oficina com esse nome: ela ficou escolhida.' };
+        ondeFica: 'Onde fica a oficina?', aqui: 'Cadastrar a oficina aqui', jaTem: 'Você já tem uma oficina com esse nome: ela ficou escolhida.', gerenciar: 'Gerenciar oficinas' };
   }
   function renderCampoLugar() {
     const b = $('vr-campo-lugar');
@@ -2047,7 +2058,9 @@ const Veiculos = (() => {
       (favs.length ? `<div class="pf-sec">${esc(T.fav)}</div>` + favs.map(linha).join('') : '') +
       (outros.length ? `<div class="pf-sec">${esc(T.outros)}</div>` + outros.map(linha).join('') : '') +
       (!lista.length ? '<p class="dica" style="margin:10px 2px 0">Nenhum ainda. Cadastre o primeiro.</p>' : '') +
-      `<div class="pf-acoes"><button class="botao" type="button" id="pf-cadastrar">✏️ ${esc(T.novo)}</button></div></div></div>`;
+      `<div class="pf-acoes"><button class="botao" type="button" id="pf-cadastrar">✏️ ${esc(T.novo)}</button>` +
+      // v18: gerenciar (mudar, juntar ou excluir)
+      `<button class="botao pf-gerenciar" type="button" id="pf-gerenciar"><span>⚙️ ${esc(T.gerenciar)}</span><small>mudar, juntar ou excluir</small></button></div></div></div>`;
     App().abrirDialogo(html, () => { /* só fecha */ }, { fora: true });
     const caixa = $('dialogo');
     caixa.querySelectorAll('[data-lugar-folha]').forEach((el) => {
@@ -2055,6 +2068,7 @@ const Veiculos = (() => {
       el.onclick = () => { const id = el.dataset.lugarFolha; App().fecharDialogo({ passar: !!el.dataset.pergunta }); if (VR && VR.token === token) tocarLugarReg(id); };
     });
     $('pf-cadastrar').onclick = () => { App().fecharDialogo({ passar: true }); if (VR && VR.token === token) cadastrarLugarNovo(); };
+    $('pf-gerenciar').onclick = () => { App().fecharDialogo(); App().quandoHistoricoPronto(() => Lugares.ir('lugares', { cat })); };
   }
   /** "Cadastrar novo posto/oficina": o nome e Cadastrar com GPS, com Mapa ou sem localização. */
   function cadastrarLugarNovo() {
@@ -2079,12 +2093,19 @@ const Veiculos = (() => {
         if (k === 'voltar') { App().fecharDialogo(); return; }
         const nome = ($('cl-nome').value || '').replace(/\s+/g, ' ').trim();
         if (nome.length < 2) { erro('Escreva o nome.'); $('cl-nome').focus(); return; }
-        const ja = (await Lugares.doNome(nome, cat))[0];
-        if (ja) { App().fecharDialogo({ passar: VR.modo === 'novo' && !Lugares.temPonto(ja) }); toast(T.jaTem, 3500); if (VR && VR.token === token) tocarLugarReg(ja.id); return; }
         const base = { id: '', nome, categoria: cat, endereco: '', lat: null, lng: null, cnpj: '', favorito: null, nomes: [], guardado: false };
+        // v18: mesmo nome e mesmo endereço (ou a menos de 50 m) não deixa; nome parecido no mesmo lugar, pergunta
+        const conferir = async (endereco, ponto) => {
+          const r = await Lugares.checarNovo({ nome, cat, endereco, ponto });
+          if (!r) return 'cadastrar';
+          const resp = await Lugares.perguntarDuplicado(r, nome, Lugares.infoCat(cat));
+          if (resp === 'usar') { if (VR && VR.token === token) tocarLugarReg((r.igual || r.parecido).id); return 'usou'; }
+          return resp === 'cadastrar' ? 'cadastrar' : 'voltou';
+        };
         if (k === 'sem') {
-          const x = await Lugares.guardar(base, { pontoManual: false });
           App().fecharDialogo();
+          if (await conferir('', null) !== 'cadastrar') return;
+          const x = await Lugares.guardar(base, { pontoManual: false });
           await usarLugarCadastrado(token, x.id, 'sem');
           return;
         }
@@ -2103,9 +2124,10 @@ const Veiculos = (() => {
           }
           let endereco = '';
           try { endereco = (await Api.chamar('endereco', { lat: pos.lat, lng: pos.lng }, { tempoMs: 8000 })).endereco || ''; } catch (e) { /* sem endereço */ }
-          const x = await Lugares.guardar(base, { lat: pos.lat, lng: pos.lng, pontoManual: true, endereco });
           if (VR && VR.token === token) VR.gpsAparelho = pos;
           App().fecharDialogo();
+          if (await conferir(endereco, pos) !== 'cadastrar') return;
+          const x = await Lugares.guardar(base, { lat: pos.lat, lng: pos.lng, pontoManual: true, endereco });
           await usarLugarCadastrado(token, x.id, 'gps');
           return;
         }
@@ -2115,6 +2137,7 @@ const Veiculos = (() => {
           const p = await Lugares.escolherNoMapa({ titulo: T.ondeFica, sub: nome, botao: T.aqui, lat: ponto && ponto.lat, lng: ponto && ponto.lng,
             dica: 'Arraste o mapa até o alfinete ficar em cima ' + (cat === 'posto' ? 'do posto' : 'da oficina') + ', ou toque no lugar. Dá para aumentar com dois dedos.' });
           if (!p) return;
+          if (await conferir(p.endereco || '', p) !== 'cadastrar') return;
           const x = await Lugares.guardar(base, { lat: p.lat, lng: p.lng, pontoManual: true, endereco: p.endereco || '' });
           await usarLugarCadastrado(token, x.id, 'mapa');
         }
@@ -2710,6 +2733,11 @@ const Veiculos = (() => {
         id: f.id, lancamentoId: r.id, tipo: 'foto', mime: 'image/jpeg', blob: f.blob,
         tamanho: f.blob.size, criadoEm: agora + i, enviado: false, qr: f.qr || ''
       }]));
+      // v18: a nota da oficina (fotos, PDF ou XML) fica guardada com a manutenção
+      (VR.notaOficina || []).forEach((a, i) => ops.push(['arquivos', {
+        id: a.id, lancamentoId: r.id, tipo: a.tipo, mime: a.mime, blob: a.blob, nome: a.nome || '',
+        tamanho: a.blob.size, criadoEm: agora + 50 + i, enviado: false
+      }]));
       // todos os áudios novos ficam guardados, na ordem em que foram gravados (V6)
       VR.audiosNovos.forEach((a, i) => ops.push(['arquivos', {
         id: a.id, lancamentoId: r.id, tipo: 'audio', mime: a.mime, blob: a.blob,
@@ -2738,6 +2766,7 @@ const Veiculos = (() => {
     VR.audiosNovos = [];
     VR.token = null;
     App().voltar();
+    App().depoisDeRevisar(); // v18: veio da lista "Para revisar"
     App().agendarSync(800);
   }
 
@@ -2810,6 +2839,7 @@ const Veiculos = (() => {
     if (!VR) return;
     if (e.target.type === 'file') {
       if (e.type === 'change' && e.target.id === 'vr-galeria') adicionarDaGaleria(e.target);
+      if (e.type === 'change' && e.target.id === 'vr-oficina-arq') escolherNotaOficinaArq(e.target); // v18
       return;
     }
     VR.alterado = true;
@@ -2954,9 +2984,11 @@ const Veiculos = (() => {
       // V11
       case 'vr-tem-desconto': mostrarDesconto(true); VR.alterado = true; break;
       case 'vr-add-item': { const d = addItemMan({}); d.querySelector('.i-nome').focus(); VR.alterado = true; break; }
+      case 'vr-oficina-foto': tirarNotaOficinaFoto(); break; // v18
       default:
         if (b.dataset.lugar && b.closest('#vr-lugares') && !VR.somenteLeitura) { tocarLugarReg(b.dataset.lugar); break; } // V12
         if (b.classList.contains('remover-item')) { b.closest('.item-man').remove(); VR.alterado = true; atualizarItensMan(); break; }
+        if (b.dataset.tirarOficina) { VR.notaOficina = (VR.notaOficina || []).filter(a => a.id !== b.dataset.tirarOficina); VR.alterado = true; renderNotaOficina(); Rascunho.mudou(); break; } // v18
         if (b.dataset.ouvir) ouvirAudio(b);
         else if (b.dataset.removerAudio && !VR.somenteLeitura) removerAudio(b.dataset.removerAudio);
         break;
@@ -3153,6 +3185,110 @@ const Veiculos = (() => {
   // ------------------------------------------------------------------
   //  Abastecimentos lidos pela IA esperando a revisão (aviso na tela inicial)
   // ------------------------------------------------------------------
+  // ------------------------------------------------------------------
+  //  v18: manutenção: a IA lê a nota da oficina (foto, PDF ou o XML da nota) e preenche os campos vazios
+  // ------------------------------------------------------------------
+  function renderNotaOficina() {
+    const el = $('vr-oficina-lista');
+    if (!el || !VR) return;
+    const l = VR.notaOficina || [];
+    el.innerHTML = l.map(a => {
+      const doc = a.tipo === 'documento';
+      const ic = doc ? `<span class="ic${/xml/.test(a.mime) ? ' xml' : ''}">${/xml/.test(a.mime) ? 'XML' : 'PDF'}</span>` : `<img class="ic" src="${App().urlDe(a.blob)}" alt="">`;
+      return `<div class="arq">${ic}<div class="tx"><b>${esc(a.nome || (doc ? 'nota.pdf' : 'Foto da nota'))}</b><small>${doc ? (/xml/.test(a.mime) ? 'XML' : 'PDF') : 'Foto'}</small></div>` +
+        `<button class="x" type="button" data-tirar-oficina="${esc(a.id)}" aria-label="Tirar">✕</button></div>`;
+    }).join('');
+    el.classList.toggle('oculto', !l.length);
+  }
+  async function tirarNotaOficinaFoto() {
+    const fotos = [];
+    if (!(await App().tirarFotos(fotos, { tituloCamera: 'Nota da oficina', ladoMaximo: 2400, qualidade: 0.85 }))) return;
+    lerNotaOficina(fotos.map(f => ({ id: f.id, tipo: 'foto', mime: 'image/jpeg', blob: f.blob, nome: '' })));
+  }
+  async function escolherNotaOficinaArq(input) {
+    const lista = Array.from(input.files || []);
+    input.value = '';
+    const novos = [];
+    for (const f of lista) {
+      const t = App().tipoDoArquivo(f);
+      if (t.proibido !== undefined) { App().avisoArquivoProibido(t, f); continue; }
+      if (f.size > 10 * 1024 * 1024) { toast(`“${f.name}” tem mais de 10 MB. Escolha um arquivo menor.`, 5000); continue; }
+      const blob = t.tipo === 'foto' ? await App().reduzirFoto(f) : f;
+      novos.push({ id: novoId(), tipo: t.tipo, mime: t.tipo === 'foto' ? (blob.type || t.mime) : t.mime, blob, nome: String(f.name || '').slice(0, 120) });
+    }
+    lerNotaOficina(novos);
+  }
+  async function lerNotaOficina(novos) {
+    if (!VR || VR.somenteLeitura || !novos.length) return;
+    const token = VR.token;
+    VR.notaOficina = (VR.notaOficina || []).concat(novos);
+    VR.alterado = true;
+    renderNotaOficina();
+    Rascunho.mudou();
+    const res = $('vr-oficina-res');
+    if (!navigator.onLine) {
+      res.innerHTML = '<div class="caixa-ia laranja">Sem internet agora: a leitura da nota precisa de internet. A nota fica guardada com a manutenção; preencha você mesmo ou tente de novo quando tiver internet.</div>';
+      return;
+    }
+    VR.lendo = true;
+    res.innerHTML = '<div class="caixa-ia">⏳ A IA está lendo a nota…</div>';
+    try {
+      const arquivos = [];
+      for (const a of VR.notaOficina) arquivos.push({ mime: a.mime, nome: a.nome || '', base64: await Sync.blobParaBase64(a.blob) });
+      const r = await Api.chamar('lerManutencao', { arquivos }, { tempoMs: 120000 });
+      if (!VR || VR.token !== token) return;
+      preencherDaNotaOficina(r.campos || {});
+      const ajuste = r.ajuste ? `<div class="ajuste-auto">🤖 <b>Ajuste automático do app:</b> ${esc(r.ajuste)}</div>` : '';
+      res.innerHTML = `<div class="caixa-ia"><b>✓ A IA leu a nota e preencheu os campos vazios.</b> Confira antes de salvar.` +
+        (r.aviso ? `<div class="dica">${esc(r.aviso)}</div>` : '') + ajuste + '</div>';
+    } catch (e) {
+      if (!VR || VR.token !== token) return;
+      const msg = e && e.codigo === 'acao_desconhecida' ? 'O servidor ainda está na versão antiga e não lê a nota da oficina. Avise o organizador.'
+        : (e && e.message) || 'Não foi possível ler a nota agora.';
+      res.innerHTML = `<div class="caixa-ia laranja">${esc(msg)} A nota fica guardada com a manutenção.</div>`;
+    } finally {
+      if (VR && VR.token === token) VR.lendo = false;
+    }
+  }
+  function preencherDaNotaOficina(c) {
+    const vazio = (id) => $(id) && !String($(id).value || '').trim();
+    if (c.descricao && vazio('vr-descricao')) { $('vr-descricao').value = c.descricao; crescer($('vr-descricao')); }
+    if (c.data && VR.modo === 'novo' && $('vr-data')) definirData($('vr-data'), c.data);
+    if (c.hodometro && vazio('vr-km')) { $('vr-km').value = textoKm(c.hodometro); }
+    const temItens = lerItensMan().some(i => i.nome);
+    if (!temItens && (c.itens || []).length) {
+      $('vr-itens').innerHTML = '';
+      c.itens.forEach(i => addItemMan(i));
+    }
+    if (c.valor != null && (vazio('vr-valor') || VR.totalAuto)) {
+      $('vr-valor').value = paraMascara(c.valor, 2);
+      VR.totalAuto = false;
+    }
+    atualizarItensMan(false);
+    if (c.formaPagamento && $('vr-pagamento') && !$('vr-pagamento').value) $('vr-pagamento').value = c.formaPagamento;
+    if (c.oficina && vazio('vr-local')) {
+      $('vr-local').value = c.endereco ? `${c.oficina} — ${c.endereco}` : c.oficina;
+      VR.localPendente = false;
+      Lugares.doNome(c.oficina, 'oficina').then((l) => {
+        if (!VR) return;
+        const g = l.find(x => !c.endereco || !x.endereco || Lugares.mesmoEndereco(x.endereco, c.endereco)) || null;
+        if (g) escolherLugarReg(g); else renderCampoLugar();
+      });
+    }
+    VR.alterado = true;
+    Rascunho.mudou();
+  }
+
+  /** v18: voltando de "Gerenciar" (Meus lugares) para o formulário que estava aberto: ele continua como estava. */
+  function registroAberto() { return !!(VR && VR.token && !VR.somenteLeitura); }
+  async function voltarAoRegistro(dados) {
+    App().mostrarTela('v-registro', { empilhar: false, dados: dados || {} });
+    if (VR.lugar) VR.lugar = await Lugares.porId(VR.lugar.id); // pode ter sido renomeado, juntado ou excluído
+    VR.nomeVisto = null;
+    await renderLugaresReg();
+    renderCampoLugar();
+    Rascunho.comecar(rascunhoRegistro());
+  }
   async function paraRevisar() {
     const ativos = new Set((await Banco.todos('veiculos')).filter(v => !v.excluirPendente).map(v => v.id));
     // só os que a própria pessoa lançou (o de quem compartilha o veículo é ela que revisa)
@@ -3288,7 +3424,7 @@ const Veiculos = (() => {
   ligar();
 
   return {
-    ehTela, mostrar, podeSair, aoSincronizar, paraRevisar,
+    ehTela, mostrar, podeSair, aoSincronizar, paraRevisar, registroAberto, voltarAoRegistro, // v18
     abrirLista, paraInicio, resumoInicio, tipoNaTela, explicarAviso, ir,
     // usados pelo relatório (relatorio.js, V7)
     _util: {

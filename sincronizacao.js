@@ -22,7 +22,8 @@ const Sync = (() => {
   // Campos que a pessoa edita no aparelho
   const CAMPOS_EDITAVEIS = ['dataHora', 'descricao', 'itens', 'valorTotal', 'categoria', 'meioPagamento', 'banco',
     'titular', 'estabelecimento', 'origem', 'status', 'lat', 'lng', 'precisao', 'alteradoEm', 'qrNota', 'fotosNota',
-    'enderecoMapa']; // V12: o endereço do lugar marcado no mapa
+    'enderecoMapa', // V12: o endereço do lugar marcado no mapa
+    'ajusteAuto']; // v18: o aviso do ajuste automático (a pessoa pode tirar)
   // Campos que só o servidor preenche
   const CAMPOS_SERVIDOR = ['endereco', 'participante', 'transcricao', 'observacaoIA', 'qtdFotos', 'temAudio', 'fonteDados', 'chaveNota',
     'enderecoDe', 'alteradoPor', 'cnpj']; // V11: de onde veio o endereço; quem mexeu por último ("IA" = entrou direto: ✨)
@@ -49,11 +50,21 @@ const Sync = (() => {
     }
     return 'desconhecida';
   }
-  /** v17: pode sincronizar sozinho? No Wi-Fi, sim. Quando o celular não diz o tipo de internet (iPhone e alguns
-   *  navegadores), também: sem as setas vermelhas, senão nada iria para o servidor. Nos dados móveis, não. */
+  /** v18: o celular diz se é Wi-Fi ou dados móveis? (o iPhone e o computador não dizem) */
+  function dadosMoveisPadrao() { const c = navigator.connection; return !(c && c.type); }
+  /** v18: Configurações › "Usar os dados móveis também": marcado, envia sozinho em qualquer internet.
+   *  Vem marcado onde o celular não diz o tipo de internet (senão nada iria sozinho para o servidor). */
+  function usaDadosMoveis() {
+    try { const v = localStorage.getItem('dadosMoveis'); if (v === '1') return true; if (v === '0') return false; } catch (e) { /* segue */ }
+    return dadosMoveisPadrao();
+  }
+  function definirDadosMoveis(sim) { try { localStorage.setItem('dadosMoveis', sim ? '1' : '0'); } catch (e) { /* segue */ } }
+  /** Pode sincronizar sozinho? No Wi-Fi, sim; fora do Wi-Fi, só com a opção dos dados móveis marcada. */
   function automatico(tipo) {
     const t = tipo || conexao();
-    return t === 'wifi' || t === 'desconhecida';
+    if (t === 'wifi') return true;
+    if (t === 'offline') return false;
+    return usaDadosMoveis();
   }
 
   function avisarSync(estado, extra) {
@@ -143,7 +154,8 @@ const Sync = (() => {
     for (const a of lista) {
       if (!a || !a.id || aqui.has(a.id)) continue;
       await Banco.gravar('arquivos', {
-        id: a.id, lancamentoId, tipo: a.tipo === 'audio' ? 'audio' : 'foto', mime: a.mime || '', blob: null,
+        id: a.id, lancamentoId, tipo: a.tipo === 'audio' ? 'audio' : a.tipo === 'documento' ? 'documento' : 'foto', mime: a.mime || '', blob: null,
+        nome: a.nome || '', tamanho: a.tamanho || 0, // v18: PDF e XML do "Lançar por arquivo"
         criadoEm: a.criadoEm || Date.now(), enviado: true, enviadoEm: a.criadoEm || Date.now(), doServidor: true
       });
     }
@@ -759,10 +771,10 @@ const Sync = (() => {
           const l = (await Banco.obter('lancamentos', a.lancamentoId)) || (await Banco.obter('registros', a.lancamentoId)) ||
             (await Banco.obter('veiculos', a.lancamentoId));
           if (!l || l.excluirPendente || (l.sync === 'pendente' && !l.versaoBase)) continue; // o lançamento ainda não chegou ao servidor
-          avisar('sincronizando', { manual, visivel, detalhe: a.tipo === 'audio' ? 'Enviando áudio…' : 'Enviando fotos…' });
+          avisar('sincronizando', { manual, visivel, detalhe: a.tipo === 'audio' ? 'Enviando áudio…' : a.tipo === 'documento' ? 'Enviando arquivos…' : 'Enviando fotos…' });
           const base64 = await blobParaBase64(a.blob);
           const r = await item(() => Api.chamar('arquivo', {
-            arquivo: { id: a.id, lancamentoId: a.lancamentoId, tipo: a.tipo, mime: a.mime, base64 }
+            arquivo: { id: a.id, lancamentoId: a.lancamentoId, tipo: a.tipo, mime: a.mime, base64, nome: a.nome || '' } // v18: o nome do arquivo (PDF)
           }, { tempoMs: 180000 }), resumo, a.tipo);
           if (!r) continue;
           const atual = await Banco.obter('arquivos', a.id);
@@ -793,11 +805,11 @@ const Sync = (() => {
           .filter(x => x.status === 'aguardando_ia' && x.sync === 'ok' && !x.excluirPendente);
         for (const l of aguardando) {
           const arqs = await Banco.porIndice('arquivos', 'lancamentoId', l.id);
-          const nota = l.origem === 'foto';
+          const nota = l.origem === 'foto' || l.origem === 'arquivo'; // v18: os arquivos (PDF, XML) também
           const audio = arqs.find(a => a.tipo === 'audio');
           if (audio && !audio.enviado) continue;
-          if (nota && arqs.some(a => a.tipo === 'foto' && !a.remover && !a.enviado)) continue; // espera todas as fotos da nota
-          avisar('sincronizando', { manual, visivel, detalhe: nota ? 'Lendo a nota…' : 'Interpretando áudio…' });
+          if (nota && arqs.some(a => (a.tipo === 'foto' || a.tipo === 'documento') && !a.remover && !a.enviado)) continue; // espera todos os arquivos
+          avisar('sincronizando', { manual, visivel, detalhe: l.origem === 'arquivo' ? 'Lendo o arquivo…' : nota ? 'Lendo a nota…' : 'Interpretando áudio…' });
           const r = await item(() => Api.chamar('interpretar', { id: l.id }, { tempoMs: 150000 }), resumo, nota ? 'leitura da nota' : 'interpretação');
           if (!r) continue;
           if (r.lancamento) {
@@ -1003,7 +1015,8 @@ const Sync = (() => {
   function primeiroNome(n) { return String(n || '').trim().split(/\s+/)[0]; }
 
   return {
-    sincronizar, conexao, automatico, pendentes, apagarLocal, apagarVeiculoLocal, estaRodando: () => rodando, calcularTerceiro,
+    sincronizar, conexao, automatico, usaDadosMoveis, definirDadosMoveis, dadosMoveisPadrao, // v18
+    pendentes, apagarLocal, apagarVeiculoLocal, estaRodando: () => rodando, calcularTerceiro,
     enviarTudoAgora, enviarVeiculo, guardarDaConta, restaurarDaConta, esperarParar, // v17: nada se perde
     // usados pelo formulário do abastecimento ("Lançar por voz" e "Ler nota do posto" na hora)
     lerNotaPosto, blobParaBase64, avisosDaLeitura, lerAbastecimento, resumoDaLeitura,

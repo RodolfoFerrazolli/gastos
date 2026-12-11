@@ -213,7 +213,7 @@
       <div id="form-ia"></div>
 
       <label for="f-data">Data e hora</label>
-      <input type="datetime-local" id="f-data">
+      <div class="campo-data"><input type="datetime-local" id="f-data"><span class="data-txt" id="f-data-txt" aria-hidden="true"></span></div>
 
       <label for="f-desc">Descrição</label>
       <input id="f-desc" placeholder="Ex.: Almoço no restaurante" autocapitalize="sentences" maxlength="300">
@@ -247,6 +247,7 @@
       <input id="f-estab" placeholder="Ex.: Restaurante Monte Sinai">
       <div id="f-lugares"></div>
 
+      <div class="arq-lista oculto" id="f-docs"></div>
       <label>Fotos da nota ou comprovante</label>
       <div class="fotos" id="f-fotos"></div>
       <div class="linha-botoes botoes-foto">
@@ -308,6 +309,27 @@
     </div>
   </section>
 
+  <!-- v18: Lançar por arquivo (PDF, fotos ou o XML da nota fiscal) -->
+  <section id="tela-arquivo" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="arq-voltar" aria-label="Voltar">←</button>
+      <div class="topo-titulo">Lançar por arquivo</div>
+      <span></span>
+    </header>
+    <div class="conteudo">
+      <p class="dica-foto">Escolha a nota, o recibo ou o comprovante: <b>PDF</b>, <b>foto</b> ou o <b>XML da nota fiscal</b>. A IA lê e preenche o lançamento.
+        Escolheu mais de um? Tudo vira <b>um lançamento só</b>.</p>
+      <div class="nao-vale">Não vale fatura de cartão nem extrato do banco: lance cada gasto pela nota dele.</div>
+      <div class="arq-lista oculto" id="arq-lista"></div>
+      <div class="ia-neutra oculto" id="arq-ia">📄 A IA lê os arquivos sozinha e preenche o lançamento. Pode salvar.</div>
+      <div class="linha-botoes botoes-foto grandes um">
+        <label class="botao arquivo"><span class="icone-grande" aria-hidden="true">📄</span><span id="arq-escolher-texto">Escolher arquivo</span>
+          <input type="file" multiple id="arq-input" accept="application/pdf,.pdf,image/*,.xml,text/xml,application/xml,.doc,.docx,.odt,.xls,.xlsx,.ods,.csv,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+      </div>
+      <button class="botao primario grande" id="arq-salvar" disabled>Salvar</button>
+    </div>
+  </section>
+
   <!-- ============ CONFIGURAÇÕES ============ -->
   <section id="tela-config" class="tela oculto">
     <header class="topo">
@@ -342,6 +364,11 @@
       <h3>Câmera</h3>
       <label class="marcar"><input type="checkbox" id="cfg-camera-sistema"> Usar a câmera do próprio celular</label>
       <p class="dica">Deixe desmarcado para usar a câmera do app (com foco automático, flash quando o celular permite e sem a tela “Repetir / OK”). Marque só se a câmera do app der problema neste celular.</p>
+
+      <h3>Internet</h3>
+      <label class="marcar dados"><input type="checkbox" id="cfg-dados-moveis"> 📶 Usar os dados móveis também (4G/5G)</label>
+      <p class="dica">Marcado: o app envia e recebe tudo sozinho, no Wi-Fi ou nos dados móveis. Desmarcado: sozinho, só no Wi-Fi; fora dele, toque nas setas ⟳ para enviar na hora. Gasta pouco: um lançamento usa uns 5 KB, e uma foto, menos de 1 MB.</p>
+      <p class="dica oculto" id="cfg-dados-nota"></p>
 
       <h3>Limpar dados</h3>
       <p class="dica">Apaga deste celular as fotos e os áudios que já foram enviados, para liberar espaço. Os gastos continuam aqui, e as fotos e os áudios continuam guardados no servidor (dá para ver de novo quando tiver internet).</p>
@@ -621,6 +648,11 @@
       <label class="marcar"><input type="checkbox" id="lu-fav"> ⭐ Favorito (aparece primeiro na hora de lançar)</label>
       <div class="apelidos oculto" id="lu-apelidos"></div>
       <div class="rodape-form"><button class="botao primario grande" type="button" id="lu-salvar">Salvar</button></div>
+      <div class="lu-acoes">
+        <button class="botao" type="button" id="lu-juntar">🔗 Juntar com outro lugar</button>
+        <p class="dica">Use quando o mesmo lugar aparece duas vezes na lista.</p>
+        <button class="botao perigo" type="button" id="lu-excluir">🗑️ Excluir este lugar</button>
+      </div>
     </div>
   </section>
 
