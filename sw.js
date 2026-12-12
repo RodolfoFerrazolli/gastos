@@ -2,7 +2,7 @@
 //  SERVICE WORKER — permite abrir o app sem internet.
 //  Ao publicar uma versão nova dos arquivos, aumente o número abaixo.
 // =====================================================================
-const VERSAO = 'gastos-v18';
+const VERSAO = 'gastos-v19';
 // V12: o envio dos pedidos de melhoria continua aqui, mesmo com o app fechado (quando a internet voltar)
 try { importScripts('./config.js', './pedidos-fundo.js'); } catch (e) { /* sem o envio em segundo plano */ }
 const ARQUIVOS = [
@@ -33,6 +33,7 @@ const ARQUIVOS = [
   './vendor/leaflet.js',
   './vendor/leaflet.css',
   './exportar.js',
+  './relatorio-lanc.js', // v19
   './melhorias.js',
   './pedidos-fundo.js',
   './vendor/html2canvas.min.js',

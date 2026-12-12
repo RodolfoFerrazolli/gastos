@@ -76,6 +76,7 @@ const Grupos = (() => {
     await mudar((st) => {
       const ant = st.objetos[obj.id];
       obj.alteradoEm = Math.max(Date.now(), ((ant && ant.alteradoEm) || 0) + 1);
+      if (ant && ant.baseEm !== undefined) { obj.baseEm = ant.baseEm; obj.baseDados = ant.baseDados; } // v19
       obj.pendente = true;
       obj.noServidor = !!(ant && ant.noServidor);
       st.objetos[obj.id] = obj;
@@ -291,7 +292,13 @@ const Grupos = (() => {
   }
   function paraEnvio(o) {
     const d = Object.assign({}, o.dados);
-    return { id: o.id, tipo: o.tipo, grupoId: o.grupoId, dados: d, alteradoEm: o.alteradoEm, excluido: !!o.excluido };
+    const env = { id: o.id, tipo: o.tipo, grupoId: o.grupoId, dados: d, alteradoEm: o.alteradoEm, excluido: !!o.excluido };
+    // v19: a hora (do servidor) da versão em que a mudança foi feita e os campos mudados: o servidor junta se alguém mudou no meio
+    env.base = Number(o.baseEm) || 0;
+    const b = o.baseDados || null;
+    const chaves = new Set(Object.keys(d).concat(b ? Object.keys(b) : []));
+    env.mudou = [...chaves].filter(k => !b || JSON.stringify(d[k] === undefined ? null : d[k]) !== JSON.stringify(b[k] === undefined ? null : b[k]));
+    return env;
   }
   /** Manda o que mudou aqui e traz os grupos de que a conta participa. Devolve { recusados, semServidor }. */
   async function sincronizar({ enviar = true } = {}) {
@@ -320,7 +327,8 @@ const Grupos = (() => {
           novo[o.id] = loc;
           return;
         }
-        novo[o.id] = { id: o.id, tipo: o.tipo, grupoId: o.grupoId, dados: o.dados || {}, alteradoEm: Number(o.alteradoEm) || 0, noServidor: true };
+        novo[o.id] = { id: o.id, tipo: o.tipo, grupoId: o.grupoId, dados: o.dados || {}, alteradoEm: Number(o.alteradoEm) || 0, noServidor: true,
+          baseEm: Number(o.alteradoEm) || 0, baseDados: JSON.parse(JSON.stringify(o.dados || {})) }; // v19: a versão do servidor (para juntar)
       });
       // o que está aqui e não veio: excluído ou o grupo saiu da conta (some); na fila e ainda não enviado: fica
       Object.values(st.objetos).forEach((loc) => {
@@ -1148,6 +1156,26 @@ const Grupos = (() => {
       modo: GD.modo, partes: div.partes.map(x => ({ p: x.p, v: c2v(x.c), t: GD.modo === 'igual' ? 'base' : x.t })),
       lancadoPor: GD.d ? GD.d.dados.lancadoPor : ((perfil && perfil.nome) || '')
     };
+    // v19: a mesma despesa já lançada no grupo (mesmo valor, mesmo dia e mesma descrição): pergunta (pode salvar mesmo assim)
+    if (!GD.d && !GD.repetidoOk) {
+      const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const dup = GD.G.despesas.find(x => x.id !== GD.id && Math.abs(Number(x.dados.valor) - c2v(tot)) < 0.005 && x.dados.data === data && norm(x.dados.descricao) === norm(descricao));
+      if (dup) {
+        const quem = dup.dados.lancadoPor && dup.dados.lancadoPor !== ((perfil && perfil.nome) || '') ? dup.dados.lancadoPor : '';
+        const html = '<h2 class="aviso">⚠️ Parece repetido</h2>' + `<p>${quem ? `<b>${esc(quem)}</b> já lançou` : 'Já tem'} esta despesa no grupo:</p>` +
+          `<div class="rep-caixa"><b>${esc(dup.dados.descricao || 'Despesa')}</b><small>${esc(dataCurta(dup.dados.data))} · ${brl(dup.dados.valor)}${dup.dados.pagoPor ? ' · pago por ' + esc(nomeDe(GD.G, dup.dados.pagoPor, { curto: true })) : ''}</small></div>` +
+          `<p class="dica">A nova: <b>${brl(c2v(tot))}</b>, no mesmo dia.</p>`;
+        const r = await App().escolher(html, [
+          { texto: 'É outra despesa: salvar mesmo assim', valor: 'salvar', classe: 'primario' },
+          { texto: '👁️ Ver a que já existe', valor: 'ver' },
+          { texto: 'Não salvar (era repetida)', valor: 'nao' }
+        ], { html: true });
+        if (r === 'ver') { App().quandoHistoricoPronto(() => ir('grupo-despesa', { grupoId: GD.G.g.id, despesaId: dup.id })); return; }
+        if (r === 'nao') { GD.alterado = false; App().quandoHistoricoPronto(() => voltar()); return; }
+        if (r !== 'salvar') return;
+        GD.repetidoOk = true;
+      }
+    }
     await alterar({ id: GD.id || novoId('d'), tipo: 'despesa', grupoId: GD.G.g.id, dados });
     GD.alterado = false;
     toast(GD.aPagar ? 'Despesa salva como ⏳ A pagar.' : souEu && !GD.d ? 'Despesa salva. Ela entra nos seus lançamentos pelo valor cheio.' : 'Despesa salva.');
@@ -1288,7 +1316,11 @@ const Grupos = (() => {
     });
     html += '<div class="g-secao">Quem paga quem</div><div class="g-tabela">' + (linhas.length ? linhas.join('') : '<div><span class="cinza">Ninguém deve nada.</span></div>') + '</div>' +
       '<p class="g-dica">✅ = já pago (marcado em "Acertar"). Os outros são os pagamentos que faltam para acertar tudo.</p>';
+    // v19: exportar o relatório da viagem (Excel ou PDF), no modelo do grupo
+    html = '<button type="button" class="g-exportar" id="gl-exportar"><span class="ic" aria-hidden="true">📥</span><span class="tx"><b>Exportar o relatório da viagem</b>' +
+      '<small>Excel ou PDF, com as despesas, cada pessoa e os acertos</small></span><span class="sig" aria-hidden="true"><span style="background:#1e7145">XLSX</span><span style="background:#c62828">PDF</span></span></button>' + html;
     $('gl-conteudo').innerHTML = html;
+    $('gl-exportar').onclick = () => RelLanc.abrir({ grupoId });
     return true;
   }
 
@@ -1329,6 +1361,45 @@ const Grupos = (() => {
       });
     }
     return itens;
+  }
+  /**
+   * v19: para o relatório da tela Lançamentos. itens: o que saiu do bolso da pessoa (como no extrato);
+   * com grupoId (o "Exportar" do relatório do grupo): todas as despesas daquele grupo, pelo valor cheio.
+   * grupos: cada grupo com as pessoas (pagou, parte, acertos, saldo), as despesas e os acertos.
+   */
+  async function paraRelatorio(grupoId) {
+    const itens = [];
+    const lista = [];
+    const quando = (d) => { const [a, m, dd] = String(d || '').split('-').map(Number); return a ? new Date(a, m - 1, dd, 12).getTime() : Date.now(); };
+    const hoje = App().chaveDia(Date.now());
+    for (const G of await grupos()) {
+      if (grupoId && G.g.id !== grupoId) continue;
+      if (!grupoId && !G.eu) continue;
+      const nome = G.g.dados.nome;
+      const quem = (id) => nomeDe(G, id, { curto: true }).replace(' (você)', '');
+      const desp = G.despesas.filter(d => !d.dados.aPagar);
+      desp.forEach((d) => {
+        if (!grupoId && d.dados.pagoPor !== G.eu.id) return;
+        itens.push({ id: d.id, quando: quando(d.dados.data), data: d.dados.data || hoje, hora: '', descricao: d.dados.descricao || 'Despesa', estabelecimento: '', categoria: d.dados.categoria || '',
+          meio: d.dados.formaPagamento || '', cartao: '', titular: '', valor: Number(d.dados.valor) || 0, quem: quem(d.dados.pagoPor), grupo: nome });
+      });
+      G.pagamentos.forEach((pg) => {
+        if (!grupoId && pg.dados.de !== G.eu.id) return;
+        if (grupoId) return; // no relatório do grupo, o acerto não é gasto (fica na lista dos acertos)
+        itens.push({ id: pg.id, quando: quando(pg.dados.data), data: pg.dados.data || hoje, hora: '', descricao: 'Acerto · pago para ' + quem(pg.dados.para), estabelecimento: '', categoria: 'Acerto',
+          meio: 'PIX', cartao: '', titular: '', valor: Number(pg.dados.valor) || 0, quem: quem(pg.dados.de), grupo: nome });
+      });
+      const C = calcular(G);
+      lista.push({
+        nome,
+        pessoas: G.pessoas.map((p) => { const c = C.por[p.id]; return { nome: p.dados.nome, pagou: c2v(c.pagou), parte: c2v(c.parte), pagos: c2v(c.pagos), recebidos: c2v(c.recebidos), saldo: c2v(c.saldo) }; }),
+        despesas: desp.map(d => ({ data: d.dados.data || hoje, descricao: d.dados.descricao || 'Despesa', categoria: d.dados.categoria || '', pagoPor: quem(d.dados.pagoPor), valor: Number(d.dados.valor) || 0 }))
+          .sort((a, b) => a.data.localeCompare(b.data)),
+        acertos: G.pagamentos.map(pg => ({ data: pg.dados.data || hoje, de: quem(pg.dados.de), para: quem(pg.dados.para), valor: Number(pg.dados.valor) || 0 }))
+          .sort((a, b) => a.data.localeCompare(b.data))
+      });
+    }
+    return { itens, grupos: lista };
   }
   /** O que você tem a receber e o que você deve em todos os grupos (para a tela inicial e a Lançamentos).
    *  v17: os mesmos números de dentro do grupo ("Você tem a receber" e "Você deve"), não mais a conta líquida. */
@@ -1510,7 +1581,7 @@ const Grupos = (() => {
 
   return {
     ehTela, mostrar, podeSair, aoSincronizar, ir, abrirLista, abrirDoLancamento, abrirSaldos, abaAtual,
-    paraInicio, resumoInicio, cartaoLancamentos, sincronizar, pendentes, htmlVer, foiPago, paraSegurar, // V13
+    paraInicio, paraRelatorio, resumoInicio, cartaoLancamentos, sincronizar, pendentes, htmlVer, foiPago, paraSegurar, // V13
     // usados nos testes
     _dividir: dividir, _calcular: calcular, _transferencias: transferencias, _minhasContas: minhasContas, _alterar: alterar // v17: teste da fila de gravação
   };

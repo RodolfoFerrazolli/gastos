@@ -23,10 +23,12 @@ const Sync = (() => {
   const CAMPOS_EDITAVEIS = ['dataHora', 'descricao', 'itens', 'valorTotal', 'categoria', 'meioPagamento', 'banco',
     'titular', 'estabelecimento', 'origem', 'status', 'lat', 'lng', 'precisao', 'alteradoEm', 'qrNota', 'fotosNota',
     'enderecoMapa', // V12: o endereço do lugar marcado no mapa
-    'ajusteAuto']; // v18: o aviso do ajuste automático (a pessoa pode tirar)
+    'ajusteAuto', // v18: o aviso do ajuste automático (a pessoa pode tirar)
+    'audiosVoz']; // v19: quantos áudios o lançamento por voz tem (o servidor espera todos chegarem)
   // Campos que só o servidor preenche
   const CAMPOS_SERVIDOR = ['endereco', 'participante', 'transcricao', 'observacaoIA', 'qtdFotos', 'temAudio', 'fonteDados', 'chaveNota',
-    'enderecoDe', 'alteradoPor', 'cnpj']; // V11: de onde veio o endereço; quem mexeu por último ("IA" = entrou direto: ✨)
+    'enderecoDe', 'alteradoPor', 'cnpj', // V11: de onde veio o endereço; quem mexeu por último ("IA" = entrou direto: ✨)
+    'notas']; // v19: as notas de um lançamento com mais de uma nota
   // Veículos (V4; a cor entrou na V5)
   const CAMPOS_VEICULO = ['montadora', 'modelo', 'ano', 'placa', 'cor', 'observacao', 'alteradoEm',
     'tanque', 'pneusInicio', // V12: capacidade do tanque e a troca antiga dos pneus
@@ -109,9 +111,23 @@ const Sync = (() => {
     return ids.size + nGrupos;
   }
 
+  // v19: "mudou" = os campos que este celular mudou desde a última versão que veio do servidor (local.srv).
+  // Se alguém salvou no meio do caminho, o servidor junta: vale o que este celular mudou, o resto fica como está lá.
+  function camposMudados(local, campos) {
+    if (!local.srv || typeof local.srv !== 'object') return null; // de antes da v19: o servidor faz como antes
+    const igual = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+    return campos.filter(k => k !== 'alteradoEm' && !igual(local[k], local.srv[k]));
+  }
+  function retrato(s, campos) {
+    const r = {};
+    campos.forEach((k) => { if (k !== 'alteradoEm') r[k] = s[k] === undefined ? null : JSON.parse(JSON.stringify(s[k])); });
+    return r;
+  }
   function paraServidor(l) {
     const o = { id: l.id, criadoEm: l.criadoEm, versaoBase: l.versaoBase || 0 };
     CAMPOS_EDITAVEIS.forEach(k => { o[k] = l[k] === undefined ? null : l[k]; });
+    const m = camposMudados(l, CAMPOS_EDITAVEIS);
+    if (m) o.mudou = m;
     return o;
   }
 
@@ -119,6 +135,7 @@ const Sync = (() => {
     CAMPOS_EDITAVEIS.forEach(k => { if (s[k] !== undefined) local[k] = s[k]; });
     CAMPOS_SERVIDOR.forEach(k => { if (s[k] !== undefined) local[k] = s[k]; });
     local.versaoBase = s.versao || local.versaoBase || 0;
+    local.srv = retrato(local, CAMPOS_EDITAVEIS); // v19
   }
 
   function copiarCamposServidor(local, s) {
@@ -171,13 +188,18 @@ const Sync = (() => {
       // o servidor tinha uma alteração mais recente (administrador, IA ou outro celular)
       if (!editadoDuranteEnvio) { copiarDoServidor(local, s); local.sync = 'ok'; }
       else local.versaoBase = s.versao;
+    } else if (!editadoDuranteEnvio) {
+      // v19: o servidor devolve o lançamento como ficou lá (com o que outro celular mudou, se juntou)
+      copiarDoServidor(local, s);
+      local.sync = 'ok';
     } else {
       local.versaoBase = s.versao;
       copiarCamposServidor(local, s);
-      if (!editadoDuranteEnvio) local.sync = 'ok';
+      local.srv = retrato(Object.assign({}, local, pick(s, CAMPOS_EDITAVEIS)), CAMPOS_EDITAVEIS); // a base agora é o que está no servidor
     }
     await Banco.gravar('lancamentos', local);
   }
+  function pick(o, campos) { const r = {}; campos.forEach((k) => { if (o[k] !== undefined) r[k] = o[k]; }); return r; }
 
   /** Lançamento vindo do servidor (histórico, outro celular, IA, administrador, endereço). */
   async function aplicarDoServidor(s) {
@@ -195,7 +217,8 @@ const Sync = (() => {
     if (local.excluirPendente) {
       copiarCamposServidor(local, s);
     } else if (local.sync === 'pendente') {
-      const servidorMaisNovo = (s.versao || 0) > (local.versaoBase || 0) && (s.alteradoEm || 0) > (local.alteradoEm || 0);
+      // v19: com o "mudou", quem junta é o servidor (na hora de enviar): o que foi mudado aqui não se perde
+      const servidorMaisNovo = !local.srv && (s.versao || 0) > (local.versaoBase || 0) && (s.alteradoEm || 0) > (local.alteradoEm || 0);
       if (servidorMaisNovo) { copiarDoServidor(local, s); local.sync = 'ok'; }
       else copiarCamposServidor(local, s);
     } else if ((s.versao || 0) >= (local.versaoBase || 0)) {
@@ -284,6 +307,8 @@ const Sync = (() => {
   function registroParaServidor(r) {
     const o = { id: r.id, criadoEm: r.criadoEm, versaoBase: r.versaoBase || 0 };
     CAMPOS_REGISTRO.forEach(k => { o[k] = r[k] === undefined ? null : r[k]; });
+    const m = camposMudados(r, CAMPOS_REGISTRO); // v19
+    if (m) o.mudou = m;
     return o;
   }
   function copiarCamposServidorRegistro(local, s) {
@@ -293,6 +318,7 @@ const Sync = (() => {
     CAMPOS_REGISTRO.forEach(k => { if (s[k] !== undefined) local[k] = s[k]; });
     copiarCamposServidorRegistro(local, s);
     local.versaoBase = s.versao || local.versaoBase || 0;
+    local.srv = retrato(local, CAMPOS_REGISTRO); // v19
     if (local.status !== 'aguardando_ia') { delete local.lerVoz; delete local.lerNota; } // já foi lido (talvez em outro celular)
   }
   async function aplicarRespostaRegistro(enviado, s, aviso) {
@@ -303,10 +329,13 @@ const Sync = (() => {
     if (aviso === 'conflito') {
       if (!editadoDuranteEnvio) { copiarRegistro(local, s); local.sync = 'ok'; }
       else local.versaoBase = s.versao;
+    } else if (!editadoDuranteEnvio) {
+      copiarRegistro(local, s); // v19: como ficou no servidor (juntado, se outro celular mudou no meio)
+      local.sync = 'ok';
     } else {
       local.versaoBase = s.versao;
       copiarCamposServidorRegistro(local, s);
-      if (!editadoDuranteEnvio) local.sync = 'ok';
+      local.srv = retrato(Object.assign({}, local, pick(s, CAMPOS_REGISTRO)), CAMPOS_REGISTRO);
     }
     await Banco.gravar('registros', local);
   }
@@ -325,7 +354,7 @@ const Sync = (() => {
     if (local.excluirPendente) {
       copiarCamposServidorRegistro(local, s);
     } else if (local.sync === 'pendente') {
-      const servidorMaisNovo = (s.versao || 0) > (local.versaoBase || 0) && (s.alteradoEm || 0) > (local.alteradoEm || 0);
+      const servidorMaisNovo = !local.srv && (s.versao || 0) > (local.versaoBase || 0) && (s.alteradoEm || 0) > (local.alteradoEm || 0); // v19: com "mudou", o servidor junta
       if (servidorMaisNovo) { copiarRegistro(local, s); local.sync = 'ok'; }
       else copiarCamposServidorRegistro(local, s);
     } else if ((s.versao || 0) >= (local.versaoBase || 0)) {
@@ -806,9 +835,8 @@ const Sync = (() => {
         for (const l of aguardando) {
           const arqs = await Banco.porIndice('arquivos', 'lancamentoId', l.id);
           const nota = l.origem === 'foto' || l.origem === 'arquivo'; // v18: os arquivos (PDF, XML) também
-          const audio = arqs.find(a => a.tipo === 'audio');
-          if (audio && !audio.enviado) continue;
-          if (nota && arqs.some(a => (a.tipo === 'foto' || a.tipo === 'documento') && !a.remover && !a.enviado)) continue; // espera todos os arquivos
+          if (arqs.some(a => a.tipo === 'audio' && !a.remover && !a.enviado)) continue; // v19: espera todos os áudios
+          if (arqs.some(a => (a.tipo === 'foto' || a.tipo === 'documento') && !a.remover && !a.enviado)) continue; // espera todos os arquivos (e as fotos do lançamento por voz)
           avisar('sincronizando', { manual, visivel, detalhe: l.origem === 'arquivo' ? 'Lendo o arquivo…' : nota ? 'Lendo a nota…' : 'Interpretando áudio…' });
           const r = await item(() => Api.chamar('interpretar', { id: l.id }, { tempoMs: 150000 }), resumo, nota ? 'leitura da nota' : 'interpretação');
           if (!r) continue;

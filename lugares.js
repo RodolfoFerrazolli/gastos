@@ -729,6 +729,9 @@ const Lugares = (() => {
     const tipo = (u.k === 'posto' || u.k === 'oficina') ? u.singular.toLowerCase() : 'lugar';
     const art = (u.k === 'posto' || u.k === 'oficina') ? a : 'o';
     $('lu-juntar').textContent = `🔗 Juntar com outr${art} ${tipo}`;
+    // v19: o "Juntar" só aparece quando existe outro lugar do mesmo tipo
+    const outrosMesmoTipo = (await indice()).some(x => x.categoria === g.categoria && x.id !== g.id);
+    $('lu-juntar').classList.toggle('oculto', !outrosMesmoTipo);
     $('lu-excluir').textContent = `🗑️ Excluir est${art === 'a' ? 'a' : 'e'} ${tipo}`;
     setTimeout(() => miniMapa(Object.assign({}, g, T.ponto || {})), 60);
     return true;

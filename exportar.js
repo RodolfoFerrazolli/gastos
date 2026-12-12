@@ -57,6 +57,7 @@ const Exportar = (() => {
     E.de = p.de;
     E.ate = p.ate;
     E.formato = 'xlsx'; // V11: sem o "Lembrar este formato": sempre começa no Excel
+    E.tituloPronto = ''; // v19
     E.resultado = null;
     E.aberto = true;
     E.vez++;
@@ -182,13 +183,13 @@ const Exportar = (() => {
     const ate = r.link && r.apagaEm ? new Date(r.apagaEm) : null;
     const meta = r.link
       ? `Link válido até ${ate ? dataBR(`${ate.getFullYear()}-${String(ate.getMonth() + 1).padStart(2, '0')}-${String(ate.getDate()).padStart(2, '0')}`) : '30 dias'}`
-      : `5 abas · ${tamanho(r.tamanho)}`;
+      : `${r.meta || '5 abas'} · ${tamanho(r.tamanho)}`; // v19: o relatório dos lançamentos diz quantas abas ou páginas
     const compartilhar = r.link
       ? { icone: '📤', titulo: 'Compartilhar o link', texto: 'Abre a lista do celular para escolher', chips: ['WhatsApp', 'Telegram', 'SMS'] }
       : podeCompartilharArquivo()
         ? { icone: '📤', titulo: 'Compartilhar pelo celular', texto: 'Abre a lista do celular para escolher', chips: ['WhatsApp', 'Bluetooth', 'Drive', 'Salvar'] }
         : { icone: '💾', titulo: 'Baixar o arquivo', texto: 'Salva a planilha neste aparelho', chips: [] };
-    janela('<div class="exp-ok">✓</div><h2 class="centro">Planilha pronta!</h2>' +
+    janela(`<div class="exp-ok">✓</div><h2 class="centro">${esc(E.tituloPronto || 'Planilha pronta!')}</h2>` +
       `<div class="exp-arq"><span class="exp-sigla grande" style="background:${f.cor}">${f.sigla}</span><div><b>${esc(r.nome)}</b><small>${esc(meta)}</small></div></div>` +
       (r.link ? '<div class="exp-links"><button type="button" class="botao" id="exp-abrir">🔗 Abrir</button><button type="button" class="botao" id="exp-copiar">📋 Copiar link</button></div>' : '') +
       '<p class="exp-pergunta">Como você quer mandar?</p>' +
@@ -297,5 +298,19 @@ const Exportar = (() => {
     }
   }
 
-  return { abrir, _formatos: FORMATOS };
+  /** v19: o relatório dos lançamentos (relatorio-lanc.js) mostra o "pronto" daqui (compartilhar e e-mail iguais). A janela é dele. */
+  function mostrarResultado(res, info) {
+    E.resultado = res;
+    E.titulo = info.titulo;
+    E.periodo = info.periodo;
+    E.formato = info.formato === 'link' ? 'xlsx' : info.formato;
+    E.tituloPronto = info.tituloPronto || '';
+    E.aberto = true;
+    E.vez++;
+    passoPronta();
+  }
+  /** A janela do relatório dos lançamentos fechou. */
+  function soltar() { E.aberto = false; E.vez++; E.tituloPronto = ''; }
+
+  return { abrir, mostrarResultado, soltar, _formatos: FORMATOS };
 })();

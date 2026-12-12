@@ -2722,7 +2722,7 @@ const Veiculos = (() => {
       // o mais recente salvo no aparelho (a sincronização pode ter atualizado algo)
       const salvo = await Banco.obter('registros', r.id);
       if (salvo) {
-        ['versaoBase', 'tentouEnviar', 'qtdFotos', 'participante', 'chaveNota', 'tentativasEndereco'].forEach((k) => {
+        ['versaoBase', 'tentouEnviar', 'qtdFotos', 'participante', 'chaveNota', 'tentativasEndereco', 'srv'].forEach((k) => {
           if (salvo[k] !== undefined) r[k] = salvo[k];
         });
       }
@@ -3152,6 +3152,29 @@ const Veiculos = (() => {
         resumo: resumoGasto(r, veiculos.get(r.veiculoId)), comHora: !!(r.criadoEm && App().chaveDia(r.criadoEm) === r.data) };
     });
   }
+  /** v19: os gastos dos veículos para o relatório da tela Lançamentos (os mesmos que entram no extrato). */
+  async function paraRelatorio() {
+    const veiculos = new Map((await Banco.todos('veiculos')).filter(v => !v.excluirPendente).map(v => [v.id, v]));
+    const regs = (await Banco.todos('registros'))
+      .filter(r => !r.excluirPendente && r.tipo !== 'galeria' && r.meu !== false && veiculos.has(r.veiculoId));
+    const arqs = new Set((await Banco.todos('arquivos')).filter(a => !a.remover).map(a => a.lancamentoId));
+    return regs.map((r) => {
+      const v = veiculos.get(r.veiculoId);
+      const [a, m, d] = String(r.data || '').split('-').map(Number);
+      const quando = a ? new Date(a, m - 1, d, 12).getTime() : (r.criadoEm || 0);
+      const t = TIPOS[r.tipo] || { nome: r.tipo };
+      const nome = r.tipo === 'manutencao' ? nomeManutencao(r) : r.tipo === 'outros' && r.descricao ? primeiraLinha(r.descricao) : t.nome;
+      const itens = r.tipo === 'abastecimento' && r.litros
+        ? [{ nome: r.combustivel ? 'Combustível · ' + r.combustivel : 'Combustível', qtd: Number(r.litros), unidade: 'L', unitario: r.precoLitro != null ? Number(r.precoLitro) : null, valor: r.valor != null ? Number(r.valor) : null }]
+        : (Array.isArray(r.itens) ? r.itens : []);
+      return {
+        id: r.id, quando, data: r.data || App().chaveDia(quando), hora: '', descricao: nome + (v ? ' · ' + v.modelo : ''), estabelecimento: r.local || '',
+        categoria: r.tipo === 'abastecimento' ? 'Combustível' : 'Veículo', meio: r.formaPagamento || '', cartao: '', titular: '',
+        valor: r.valor > 0 ? Number(r.valor) : null, veiculo: v ? v.modelo + (v.placa ? ' ' + v.placa : '') : '', itens, lat: r.lat, lng: r.lng,
+        temArquivo: arqs.has(r.id), noServidor: !!r.versaoBase, status: r.status === 'revisar' ? 'revisar' : r.status === 'aguardando_ia' ? 'aguardando_ia' : 'confirmado'
+      };
+    });
+  }
   function resumoGasto(r, v) {
     const t = TIPOS[r.tipo] || { icone: '•', nome: r.tipo };
     const nome = r.tipo === 'manutencao' ? nomeManutencao(r) : r.tipo === 'outros' && r.descricao ? primeiraLinha(r.descricao) : t.nome;
@@ -3425,7 +3448,7 @@ const Veiculos = (() => {
 
   return {
     ehTela, mostrar, podeSair, aoSincronizar, paraRevisar, registroAberto, voltarAoRegistro, // v18
-    abrirLista, paraInicio, resumoInicio, tipoNaTela, explicarAviso, ir,
+    abrirLista, paraInicio, paraRelatorio, resumoInicio, tipoNaTela, explicarAviso, ir,
     // usados pelo relatório (relatorio.js, V7)
     _util: {
       veiculoAtivo, gastosDo, abrirCalendario, definirData,

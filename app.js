@@ -7,6 +7,27 @@
   const NOMES_CONEXAO = { wifi: 'Wi-Fi', celular: 'dados móveis', offline: 'sem internet', desconhecida: 'conexão não identificada' };
 
   const $ = (id) => document.getElementById(id);
+
+  /** v19: áudio gravado sem a duração (webm do Chrome): o navegador descobre a duração e volta ao começo. */
+  function consertarDuracao(el) {
+    if (!el || el.dataset.dur) return;
+    el.dataset.dur = '1';
+    el.preload = 'metadata';
+    const arrumar = () => {
+      if (el.duration !== Infinity && !isNaN(el.duration)) return;
+      const tocava = !el.paused;
+      const volta = () => { el.removeEventListener('timeupdate', volta); el.currentTime = 0; if (tocava) el.play().catch(() => {}); };
+      el.addEventListener('timeupdate', volta);
+      try { el.currentTime = 1e101; } catch (e) { el.removeEventListener('timeupdate', volta); }
+    };
+    if (el.readyState >= 1) arrumar(); else el.addEventListener('loadedmetadata', arrumar, { once: true });
+  }
+  // qualquer <audio> que aparecer na tela passa pelo conserto
+  new MutationObserver((ms) => ms.forEach(m => m.addedNodes.forEach(n => {
+    if (n.nodeType !== 1) return;
+    if (n.tagName === 'AUDIO') consertarDuracao(n);
+    else n.querySelectorAll && n.querySelectorAll('audio').forEach(consertarDuracao);
+  }))).observe(document.documentElement, { childList: true, subtree: true });
   let telaAtual = null;
   let dadosTela = null; // dados da tela atual (ex.: qual veículo está aberto), guardados também no histórico
   let urlsTemporarias = [];
@@ -22,6 +43,18 @@
   // Histórico das versões (o mais novo primeiro). Aparece em Configurações > "O que há de novo"
   // e abre sozinho uma vez depois de cada atualização.
   const NOVIDADES = [
+    { titulo: 'Versão 19', itens: [
+      '📊 <b>Relatório dos lançamentos:</b> no + da tela Lançamentos, "Relatório (Excel ou PDF)". <b>Completo</b> (você só escolhe o período) ou <b>Personalizado</b> (escolhe o que mostrar, os filtros e as partes). Sai em Excel, LibreOffice, link do Google Planilhas ou PDF.',
+      '👥 <b>Relatório da viagem em grupo:</b> na tela do relatório do grupo, o botão "Exportar o relatório da viagem".',
+      '🧾 <b>Várias fotos:</b> a IA lê <b>todas</b> as fotos. Mais de uma nota vira um lançamento só: os itens ficam separados por nota e o total é a soma.',
+      '🎤 <b>Vários áudios:</b> no lançamento por voz, "➕ Gravar mais" para completar o que faltou, e a 🗑️ apaga um áudio. A IA ouve todos e olha as fotos.',
+      '🔎 <b>Busca:</b> na tela Lançamentos, procure pelo lugar, pela descrição ou por um item da nota. Mostra onde achou, quantos e a soma.',
+      '⚠️ <b>Lançamento repetido:</b> mesmo valor, no mesmo lugar, em até 30 minutos: o app avisa antes de salvar (dá para salvar mesmo assim). No grupo também.',
+      '🧹 <b>Limpar dados:</b> mostra o espaço usado (fotos, áudios e arquivos) e deixa escolher o que apagar.',
+      '🔗 O "Juntar" do lugar só aparece quando existe outro lugar do mesmo tipo.',
+      '▶️ O tocador do áudio mostra o tempo certo (antes a barrinha ia direto para o fim).',
+      '🤝 Duas pessoas mexendo no mesmo gasto ao mesmo tempo: o app junta as mudanças das duas.'
+    ] },
     { titulo: 'Versão 18', itens: [
       '📄 <b>Lançar por arquivo:</b> no + da tela Lançamentos, escolha a nota, o recibo ou o comprovante em <b>PDF</b>, <b>foto</b> ou o <b>XML da nota fiscal</b>. A IA lê e preenche. Mais de um arquivo vira um lançamento só. (Fatura de cartão e extrato não valem.)',
       '🍽️ <b>Taxa do garçom:</b> quando o total pago passa da soma dos itens em até 10%, o app inclui o item "10% taxa do garçom" e avisa que foi ele (🤖), não você. "O total foi mudado por você" só aparece quando você mexe no total.',
@@ -629,9 +662,9 @@
       if (ok) { Form.alterado = false; Form.fotosNovas = []; Rascunho.apagar(); }
       return ok;
     }
-    if (telaAtual === 'voz' && (Gravador.gravando() || Voz.audio || Voz.fotos.length)) {
-      const ok = await confirmar(Voz.audio || Gravador.gravando() ? 'Descartar a gravação?' : 'Descartar as fotos?', 'Descartar', 'Continuar');
-      if (ok) { Gravador.cancelar(); clearInterval(Voz.relogio); Voz.audio = null; Voz.fotos = []; Rascunho.apagar(); }
+    if (telaAtual === 'voz' && (Gravador.gravando() || Voz.audios.length || Voz.fotos.length)) {
+      const ok = await confirmar(Voz.audios.length > 1 ? 'Descartar as gravações?' : Voz.audios.length || Gravador.gravando() ? 'Descartar a gravação?' : 'Descartar as fotos?', 'Descartar', 'Continuar');
+      if (ok) { Gravador.cancelar(); clearInterval(Voz.relogio); pararAudioVoz(); Voz.audios = []; Voz.fotos = []; Rascunho.apagar(); }
       return ok;
     }
     if (telaAtual === 'foto' && Foto.fotos.length) {
@@ -701,7 +734,8 @@
     Form.alterado = false;
     Form.fotosNovas = []; // v17: já foram gravadas (o "voltar" não pergunta se quer descartar)
     Form.removerIds = [];
-    Voz.audio = null;
+    pararAudioVoz();
+    Voz.audios = [];
     Voz.fotos = [];
     Foto.fotos = [];
     Arq.itens = []; // v18
@@ -1377,8 +1411,35 @@
     el.innerHTML = html;
     htmlEscrito.set(el, html);
   }
+  // v19: a busca da tela Lançamentos (lugar, descrição, itens das notas, o que foi falado e o endereço)
+  const BUSCA = { texto: '', relogio: null };
+  const normBusca = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function buscarNoExtrato(itens, termo) {
+    const q = normBusca(termo).trim();
+    if (!q) return itens;
+    const tem = (t) => normBusca(t).includes(q);
+    const marca = (t) => { // o pedaço achado em destaque
+      const n = normBusca(t); const i = n.indexOf(q);
+      return i < 0 ? esc(t) : esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + q.length)) + '</mark>' + esc(t.slice(i + q.length));
+    };
+    return itens.filter((x) => {
+      x.achou = '';
+      if (x.l) {
+        const l = x.l;
+        if (tem(l.descricao) || tem(l.categoria) || tem(l.meioPagamento) || tem(l.banco)) return true;
+        if (tem(l.estabelecimento)) { if (normBusca(l.descricao) !== normBusca(l.estabelecimento)) x.achou = '📍 ' + marca(l.estabelecimento); return true; }
+        const it = (l.itens || []).find(i => tem(i.nome));
+        if (it) { x.achou = '🧾 item: ' + marca(it.nome) + (it.valor != null ? ` (${brl(it.valor)})` : ''); return true; }
+        if (tem(l.transcricao)) { x.achou = '🎤 no que foi falado'; return true; }
+        if (tem(l.endereco)) { x.achou = '📍 ' + marca(l.endereco); return true; }
+        return false;
+      }
+      const txt = String(x.resumo || '') + ' ' + String(x.html || '').replace(/<[^>]+>/g, ' ');
+      return tem(txt);
+    });
+  }
   function assinaturaDoExtrato(itensExt, porLanc) {
-    const partes = [JSON.stringify(EXT), chaveDia(Date.now()), itensExt.length];
+    const partes = [JSON.stringify(EXT), BUSCA.texto, chaveDia(Date.now()), itensExt.length];
     for (const x of itensExt) {
       if (x.l) {
         const a = porLanc[x.l.id] || [];
@@ -1394,7 +1455,10 @@
       const x = E.itens[E.pos];
       const k = chaveDia(x.quando);
       if (k !== E.dia) { E.dia = k; html += `<div class="dia">${esc(rotuloDia(x.quando))}</div>`; }
-      html += x.l ? cartao(x.l, E.porLanc[x.l.id] || []) : x.html;
+      let h = x.l ? cartao(x.l, E.porLanc[x.l.id] || []) : x.html;
+      // v19: onde a busca achou (dentro do cartão, embaixo da descrição)
+      if (x.achou && BUSCA.texto) h = h.replace(/(<div class="meta">[\s\S]*?<\/div>)/, `$1<div class="achou-linha">${x.achou}</div>`);
+      html += h;
     }
     return html;
   }
@@ -1425,7 +1489,8 @@
     }
     if (!itensExt.length) {
       E.assinatura = '';
-      trocarHtml(lista, '<div class="vazio">Nada aqui com esse filtro.</div>');
+      trocarHtml(lista, BUSCA.texto.trim() ? `<div class="vazio">Nada encontrado para “${esc(BUSCA.texto.trim())}”${filtroAtivo(EXT) ? ' com esse filtro' : ''}.</div>`
+        : '<div class="vazio">Nada aqui com esse filtro.</div>');
       return;
     }
     const assinatura = assinaturaDoExtrato(itensExt, porLanc);
@@ -1499,8 +1564,12 @@
     // V15: o extrato da tela Lançamentos pode ser filtrado (a tela inicial continua com tudo).
     // v17: só é montado quando a tela Lançamentos está aberta.
     if (telaAtual === 'lancamentos') {
-      const filtrando = filtroAtivo(EXT);
-      const itensExt = filtrando ? filtrarExtrato(itens) : itens;
+      const buscando = !!BUSCA.texto.trim();
+      const filtrando = filtroAtivo(EXT) || buscando;
+      const itensExt = buscarNoExtrato(filtroAtivo(EXT) ? filtrarExtrato(itens) : itens, BUSCA.texto);
+      const somaAchados = itensExt.filter(x => x.valor != null).reduce((s2, x) => s2 + Number(x.valor), 0);
+      trocarHtml($('ext-achou'), buscando ? `Achou <b>${plural(itensExt.length, '1 lançamento', '# lançamentos')}</b> · ${brl(Math.round(somaAchados * 100) / 100)}` +
+        ' <small>(no lugar, na descrição ou nos itens das notas)</small>' : '');
       const comValorExt = itensExt.filter(x => x.valor != null);
       const hojeExt = comValorExt.filter(x => chaveDia(x.quando) === hoje).reduce((s, x) => s + Number(x.valor), 0);
       const totalExt = comValorExt.reduce((s, x) => s + Number(x.valor), 0);
@@ -1743,11 +1812,19 @@
       { valor: 'voz', id: 'lm-voz', icone: '🎤', texto: 'Lançar por voz' },
       { valor: 'foto', id: 'lm-foto', icone: '📷', texto: 'Lançar por foto' },
       { valor: 'arquivo', id: 'lm-arquivo', icone: '📄', texto: 'Lançar por arquivo' }, // v18
-      { valor: 'texto', id: 'lm-texto', icone: '✏️', texto: 'Lançar por texto' }
+      { valor: 'texto', id: 'lm-texto', icone: '✏️', texto: 'Lançar por texto' },
+      { valor: 'relatorio', id: 'lm-relatorio', icone: '📊', texto: 'Relatório (Excel ou PDF)', larga: true } // v19
     ]);
+    if (tipo === 'relatorio') { quandoHistoricoPronto(() => RelLanc.abrir()); return; }
     if (tipo) quandoHistoricoPronto(() => lancar(tipo));
   });
   $('btn-lancamentos').addEventListener('click', () => exibirLancamentos());
+  // v19: a busca (espera a pessoa parar de digitar)
+  $('ext-busca').addEventListener('input', () => {
+    clearTimeout(BUSCA.relogio);
+    BUSCA.relogio = setTimeout(() => { BUSCA.texto = $('ext-busca').value; window.scrollTo(0, 0); renderInicio(); }, 250);
+  });
+  $('ext-busca').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('ext-busca').blur(); } });
   $('btn-veiculos').addEventListener('click', () => Veiculos.abrirLista());
   $('btn-grupos').addEventListener('click', () => Grupos.abrirLista());
   $('btn-radar').addEventListener('click', () => Radar.abrir()); // V15
@@ -1839,6 +1916,7 @@
   async function abrirNovoTexto() {
     const agora = Date.now();
     Form.modo = 'novo';
+    Form.repetidoOk = false; // v19
     Form.l = {
       id: novoId(), origem: 'texto', status: 'confirmado', dataHora: agora, criadoEm: agora, itens: [],
       valorTotal: null, categoria: '', meioPagamento: '', banco: '', titular: '', estabelecimento: '', descricao: '',
@@ -1906,6 +1984,7 @@
     const l = await Banco.obter('lancamentos', id);
     if (!l) return;
     Form.modo = (l.status === 'revisar' || l.status === 'erro_ia') ? 'revisar' : 'editar';
+    Form.repetidoOk = false; // v19
     Form.l = JSON.parse(JSON.stringify(l));
     Form.fotosNovas = [];
     Form.removerIds = [];
@@ -1937,7 +2016,12 @@
     $('f-titular').value = l.titular || '';
     $('f-estab').value = l.estabelecimento || '';
     $('f-itens').innerHTML = '';
-    (l.itens || []).forEach(i => addItem(i));
+    Form.notas = Array.isArray(l.notas) && l.notas.length > 1 ? l.notas : []; // v19: mais de uma nota no lançamento
+    let notaAtual = 0;
+    (l.itens || []).forEach(i => {
+      if (Form.notas.length && i.nota && i.nota !== notaAtual) { notaAtual = i.nota; addSeparadorNota(i.nota); }
+      addItem(i);
+    });
     atualizarSoma();
     await renderCaixaIA();
     marcarFaltandoLanc(); // V11
@@ -1953,14 +2037,20 @@
     const el = $('form-ia');
     if (l.origem === 'foto' || l.origem === 'arquivo') { renderCaixaNota(); return; }
     if (l.origem !== 'voz') { el.innerHTML = ''; return; }
-    const audio = (await Banco.porIndice('arquivos', 'lancamentoId', l.id)).find(a => a.tipo === 'audio');
-    const baixado = audio && !audio.blob ? baixados.get(audio.id) : null;
-    const player = audio && (audio.blob || baixado)
-      ? `<audio controls src="${urlDe(audio.blob || baixado)}"></audio>`
-      : audio && audio.enviado
-        ? `<div class="ouvir-audio" id="f-ouvir-caixa"><button class="botao pequeno" type="button" id="f-ouvir" data-arquivo="${esc(audio.id)}">▶️ Ouvir o áudio</button>` +
-          '<small class="dica">O áudio está guardado no servidor (precisa de internet).</small></div>'
-        : '<div class="dica">O áudio está guardado no Drive do organizador.</div>';
+    // v19: todos os áudios do lançamento, na ordem em que foram gravados
+    const audios = (await Banco.porIndice('arquivos', 'lancamentoId', l.id)).filter(a => a.tipo === 'audio')
+      .sort((x, y) => (x.ordem || 0) - (y.ordem || 0) || (x.criadoEm || 0) - (y.criadoEm || 0));
+    const varios = audios.length > 1;
+    const player = audios.map((audio, k) => {
+      const rot = varios ? `<div class="ver-aud-n">🎤 Áudio ${k + 1}</div>` : '';
+      const baixado = !audio.blob ? baixados.get(audio.id) : null;
+      return rot + (audio.blob || baixado
+        ? `<audio controls src="${urlDe(audio.blob || baixado)}"></audio>`
+        : audio.enviado
+          ? `<div class="ouvir-audio f-ouvir-caixa"${varios ? '' : ' id="f-ouvir-caixa"'}><button class="botao pequeno f-ouvir" type="button"${varios ? '' : ' id="f-ouvir"'} data-arquivo="${esc(audio.id)}">▶️ Ouvir ${varios ? 'o áudio ' + (k + 1) : 'o áudio'}</button>` +
+            (k === audios.length - 1 ? '<small class="dica">O áudio está guardado no servidor (precisa de internet).</small>' : '') + '</div>'
+          : '<div class="dica">O áudio está guardado no Drive do organizador.</div>');
+    }).join('') || (l.audiosVoz || l.temAudio ? '<div class="dica">O áudio está guardado no Drive do organizador.</div>' : '');
     let classe = '';
     let msg = '';
     if (l.status === 'aguardando_ia') {
@@ -1980,17 +2070,18 @@
   }
 
   $('form-ia').addEventListener('click', async (e) => {
-    const b = e.target.closest('#f-ouvir');
+    const b = e.target.closest('.f-ouvir');
     if (!b) return;
+    const texto = b.textContent;
     b.disabled = true;
     b.textContent = 'Baixando o áudio…';
     try {
       const blob = await baixarArquivo(b.dataset.arquivo);
-      const caixa = $('f-ouvir-caixa');
+      const caixa = b.closest('.f-ouvir-caixa');
       if (caixa) caixa.innerHTML = `<audio controls autoplay src="${urlDe(blob)}"></audio>`;
     } catch (err) {
       toast(erroAoBaixar(err, 'o áudio'), 5000);
-      if (document.body.contains(b)) { b.disabled = false; b.textContent = '▶️ Ouvir o áudio'; }
+      if (document.body.contains(b)) { b.disabled = false; b.textContent = texto; }
     }
   });
 
@@ -2020,6 +2111,15 @@
     $('form-ia').innerHTML = `<div class="caixa-ia ${classe}">${msg}${obs}${htmlAjuste(l)}</div>`;
   }
 
+  /** v19: "🧾 Nota 2 · Padaria Pão Quente · R$ 18,40" antes dos itens de cada nota. */
+  function addSeparadorNota(n) {
+    const info = (Form.notas || []).find(x => x.n === n) || {};
+    const div = document.createElement('div');
+    div.className = 'nota-sep';
+    div.dataset.nota = String(n);
+    div.innerHTML = `<span>🧾 Nota ${n}${info.estabelecimento ? ' · ' + esc(info.estabelecimento) : ''}</span>${info.valor != null ? `<b>${brl(info.valor)}</b>` : ''}`;
+    $('f-itens').appendChild(div);
+  }
   // item: nome; quantidade × preço de cada = valor (o valor é calculado sozinho)
   function addItem(i = {}) {
     const div = document.createElement('div');
@@ -2027,6 +2127,7 @@
     div.className = 'item-linha' + (comUn ? ' com-un' : '') + (i.auto ? ' auto' : '');
     if (i.unidade) div.dataset.unidade = i.unidade; // V10: kg, un… (vem da nota)
     if (i.auto) div.dataset.auto = '1'; // v18: incluído pelo app (taxa do garçom)
+    if (i.nota) div.dataset.nota = String(i.nota); // v19: de qual nota é o item
     const qtd = `<input class="i-qtd" inputmode="decimal" placeholder="Qtd" aria-label="Quantidade" value="${esc(qtdParaCampo(i.qtd))}">`;
     div.innerHTML = `<input class="i-nome" placeholder="Item" autocapitalize="sentences" value="${esc(i.nome || '')}">` +
       '<button type="button" aria-label="Remover item">✕</button>' +
@@ -2058,6 +2159,7 @@
       const item = { nome: d.querySelector('.i-nome').value.trim(), qtd, unitario, valor };
       if (d.dataset.unidade) item.unidade = d.dataset.unidade;
       if (d.dataset.auto) item.auto = true; // v18
+      if (d.dataset.nota) item.nota = Number(d.dataset.nota); // v19
       return item;
     }).filter(i => i.nome || i.valor != null);
   }
@@ -2275,6 +2377,22 @@
       ajusteAuto: ajusteParaSalvar(itens) // v18
     });
     if (Form.totalDe === 'pessoa' && l.valorTotal != null) l.totalPessoa = true; // v18: só neste celular (a mensagem do total)
+    // v19: o mesmo gasto lançado duas vezes (mesmo valor, mesmo lugar, até 30 minutos): pergunta (a pessoa pode salvar mesmo assim)
+    if ((Form.modo === 'novo' || Form.modo === 'revisar') && !Form.repetidoOk && completo) {
+      const dup = await lancamentoParecido(l);
+      if (dup) {
+        const r = await perguntarRepetido(l, dup, Form.modo === 'novo');
+        if (r === 'ver') { abrirLancamento(dup.id); return; }
+        if (r === 'nao') {
+          Form.alterado = false; Form.fotosNovas = [];
+          if (Form.modo === 'novo') { Rascunho.apagar(); toast('Não foi salvo (era repetido).'); concluirEVoltar(); }
+          else { await excluirLancamentoId(l.id); concluirEVoltar(); }
+          return;
+        }
+        if (r !== 'salvar') return;
+        Form.repetidoOk = true;
+      }
+    }
     if (Form.modo === 'revisar' || (aguardandoIA && completo)) l.status = 'confirmado';
     if (Form.modo === 'novo' && Form.gps) Object.assign(l, Form.gps);
     // V12: o lugar pelo nome (o app aprende: um lugar só com esse nome usa o ponto dele; mais de um, pergunta qual)
@@ -2297,7 +2415,7 @@
       // pega o estado mais recente salvo no aparelho (a sincronização pode ter atualizado algo)
       const salvo = await Banco.obter('lancamentos', l.id);
       if (salvo) {
-        ['versaoBase', 'tentouEnviar', 'endereco', 'participante', 'transcricao', 'observacaoIA', 'qtdFotos', 'temAudio', 'fonteDados', 'chaveNota', 'enderecoDe'].forEach(k => {
+        ['versaoBase', 'tentouEnviar', 'endereco', 'participante', 'transcricao', 'observacaoIA', 'qtdFotos', 'temAudio', 'fonteDados', 'chaveNota', 'enderecoDe', 'srv', 'notas'].forEach(k => {
           if (salvo[k] !== undefined) l[k] = salvo[k];
         });
       }
@@ -2328,6 +2446,32 @@
   $('form-salvar').onclick = salvarForm;
 
   /** Apaga o lançamento (V13: também usado pelo menu de segurar). */
+  /** v19: outro lançamento com o mesmo valor, no mesmo lugar, até 30 minutos antes ou depois. */
+  async function lancamentoParecido(l) {
+    if (l.valorTotal == null) return null;
+    const lugar = (x) => normBusca(x.estabelecimento || x.descricao || '').replace(/[^a-z0-9]+/g, ' ').trim();
+    const meu = lugar(l);
+    if (!meu) return null;
+    const quando = l.dataHora || Date.now();
+    const todos = await Banco.todos('lancamentos');
+    return todos.find(x => x.id !== l.id && !x.excluirPendente && x.valorTotal != null && Math.abs(Number(x.valorTotal) - Number(l.valorTotal)) < 0.005 &&
+      Math.abs((x.dataHora || 0) - quando) <= 30 * 60 * 1000 && lugar(x) === meu) || null;
+  }
+  async function perguntarRepetido(l, dup, novo) {
+    const hm = (t) => new Date(t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const dia = (t) => (chaveDia(t) === chaveDia(Date.now()) ? 'hoje' : new Date(t).toLocaleDateString('pt-BR'));
+    const quem = dup.participante && dup.participante !== ((await Perfil.obter()) || {}).nome ? `lançado por ${dup.participante}` : 'lançado por você';
+    const html = '<h2 class="aviso">⚠️ Parece repetido</h2><p>Já tem um lançamento igual, quase no mesmo horário:</p>' +
+      `<div class="rep-caixa"><b>${esc(descricaoLanc(dup))}${dup.estabelecimento && dup.estabelecimento !== dup.descricao ? ' · ' + esc(dup.estabelecimento) : ''}</b>` +
+      `<small>${esc(dia(dup.dataHora))} às ${esc(hm(dup.dataHora))} · ${esc(brl(dup.valorTotal))}${dup.meioPagamento ? ' · ' + esc(dup.meioPagamento) : ''} · ${esc(quem)}</small></div>` +
+      `<p class="dica">O novo: <b>${esc(brl(l.valorTotal))}</b> no mesmo lugar, ${esc(dia(l.dataHora))} às ${esc(hm(l.dataHora))}.</p>`;
+    return escolher(html, [
+      { texto: 'É outro gasto: salvar mesmo assim', valor: 'salvar', classe: 'primario' },
+      { texto: '👁️ Ver o que já existe', valor: 'ver' },
+      { texto: novo ? 'Não salvar (era repetido)' : 'Excluir este (era repetido)', valor: 'nao' }
+    ], { html: true });
+  }
+
   async function excluirLancamentoId(id) {
     const l = await Banco.obter('lancamentos', id);
     let precisaEnviar = false;
@@ -2355,20 +2499,21 @@
   // ------------------------------------------------------------------
   //  Lançamento por voz
   // ------------------------------------------------------------------
-  const Voz = { audio: null, duracao: 0, fotos: [], gps: null, relogio: null, token: null };
+  // v19: mais de um áudio no mesmo lançamento ("Gravar mais"); a IA ouve todos e olha as fotos
+  const Voz = { audios: [], fotos: [], gps: null, relogio: null, token: null, audioId: '', tocando: null };
+  const MAX_AUDIOS = 6;
 
   function abrirVoz() {
     if (!Gravador.suportado()) { toast('Este navegador não permite gravar áudio. Use o Chrome.', 4500); return; }
-    Voz.audio = null;
+    pararAudioVoz();
+    Voz.audios = [];
     Voz.fotos = [];
     Voz.gps = null;
     Voz.token = novoId();
-    $('voz-previa').classList.add('oculto');
-    $('voz-salvar').disabled = true;
-    $('voz-tempo').textContent = 'Toque para gravar';
     $('voz-mic').classList.remove('gravando');
     $('voz-mic').textContent = '🎤';
     Voz.audioId = novoId(); // v17: o áudio no rascunho
+    renderAudiosVoz();
     renderFotosVoz();
     mostrarTela('voz');
     Rascunho.comecar(rascunhoVoz()); // v17
@@ -2381,48 +2526,107 @@
   }
 
   function atualizarTempo() {
-    $('voz-tempo').textContent = `Gravando… ${fmtDuracao(Gravador.segundos())} — toque para parar`;
+    $('voz-tempo').textContent = `Gravando${Voz.audios.length ? ' o áudio ' + (Voz.audios.length + 1) : ''}… ${fmtDuracao(Gravador.segundos())} — toque para parar`;
   }
 
-  $('voz-mic').onclick = async () => {
-    if (Gravador.gravando()) { await pararGravacao(); return; }
-    if (Voz.audio && !await confirmar('Gravar de novo? O áudio atual será descartado.', 'Gravar de novo', 'Cancelar')) return;
+  async function comecarGravacao() {
+    if (Voz.audios.length >= MAX_AUDIOS) { toast(`Dá para gravar até ${MAX_AUDIOS} áudios num lançamento.`); return; }
+    pararAudioVoz();
     try {
       await Gravador.iniciar();
     } catch (e) {
       toast(e && e.name === 'NotAllowedError' ? 'Permita o uso do microfone para gravar.' : 'Não foi possível usar o microfone: ' + (e && e.message), 4500);
       return;
     }
-    Voz.audio = null;
-    $('voz-previa').classList.add('oculto');
     $('voz-salvar').disabled = true;
+    $('voz-mais').disabled = true;
     $('voz-mic').classList.add('gravando');
     $('voz-mic').textContent = '⏹';
     atualizarTempo();
     Voz.audioId = novoId(); // v17: áudio novo no rascunho
     let n = 0;
     Voz.relogio = setInterval(() => { atualizarTempo(); if (++n % 10 === 0) Rascunho.mudou(0); }, 500); // v17: a cada 5 s
+  }
+  $('voz-mic').onclick = async () => {
+    if (Gravador.gravando()) { await pararGravacao(); return; }
+    await comecarGravacao();
   };
+  $('voz-mais').onclick = () => { if (!Gravador.gravando()) comecarGravacao(); };
 
   async function pararGravacao() {
     clearInterval(Voz.relogio);
     const r = await Gravador.parar();
     $('voz-mic').classList.remove('gravando');
     $('voz-mic').textContent = '🎤';
-    if (!r) { $('voz-tempo').textContent = 'Nada foi gravado. Toque para tentar de novo.'; return; }
-    Voz.audio = r.blob;
-    Voz.duracao = r.duracao;
-    $('voz-tempo').textContent = `Áudio de ${fmtDuracao(r.duracao)} gravado`;
-    $('voz-audio').src = urlDe(r.blob);
-    $('voz-previa').classList.remove('oculto');
-    $('voz-salvar').disabled = false;
+    if (!r) { renderAudiosVoz(Voz.audios.length ? '' : 'Nada foi gravado. Toque para tentar de novo.'); return; }
+    Voz.audios.push({ id: Voz.audioId, blob: r.blob, duracao: r.duracao || 1 });
+    renderAudiosVoz();
     Rascunho.mudou(0); // v17
   }
-  $('voz-regravar').onclick = () => $('voz-mic').click();
+
+  /** A lista dos áudios gravados (cada um com o play e a lixeira). */
+  function renderAudiosVoz(msg = '') {
+    const n = Voz.audios.length;
+    $('voz-tempo').textContent = msg || (!n ? 'Toque para gravar' : n === 1 ? `Áudio de ${fmtDuracao(Voz.audios[0].duracao)} gravado` : `${n} áudios gravados`);
+    $('voz-previa').classList.toggle('oculto', !n);
+    $('voz-audios').innerHTML = Voz.audios.map((a, i) =>
+      `<div class="aud" data-aud="${esc(a.id)}"><span class="n">Áudio ${i + 1}</span><button type="button" class="play" data-tocar="${esc(a.id)}" aria-label="Ouvir o áudio ${i + 1}">▶</button>` +
+      `<span class="bar"><b></b><i></i></span><span class="t">0:00 / ${fmtDuracao(a.duracao)}</span>` +
+      `<button type="button" class="x" data-apagar-aud="${esc(a.id)}" aria-label="Apagar o áudio ${i + 1}">🗑️</button></div>`).join('');
+    $('voz-salvar').disabled = !n;
+    $('voz-mais').disabled = n >= MAX_AUDIOS;
+    atualizarJuntaVoz();
+  }
+  function atualizarJuntaVoz() {
+    const n = Voz.audios.length, f = Voz.fotos.length;
+    const el = $('voz-junta');
+    el.classList.toggle('oculto', !(n && (n > 1 || f)));
+    el.innerHTML = `🤖 A IA ${n > 1 ? `<b>ouve os ${n} áudios</b>` : '<b>ouve o áudio</b>'}${f ? ` e <b>olha ${f > 1 ? 'as ' + f + ' fotos' : 'a foto'}</b>` : ''}, tudo junto, e faz um lançamento só.`;
+  }
+  /** O play de cada áudio: a barra anda pela duração que o app mediu (não depende do arquivo). */
+  function pararAudioVoz() {
+    const t = Voz.tocando;
+    Voz.tocando = null;
+    if (t) { try { t.el.pause(); } catch (e) { /* já parou */ } clearInterval(t.relogio); }
+    document.querySelectorAll('#voz-audios .aud').forEach((x) => { x.classList.remove('tocando'); const p = x.querySelector('.play'); if (p) p.textContent = '▶'; });
+  }
+  $('voz-audios').addEventListener('click', async (e) => {
+    const ap = e.target.closest('[data-apagar-aud]');
+    if (ap) {
+      if (!await confirmar('Apagar este áudio?', 'Apagar', 'Cancelar')) return;
+      pararAudioVoz();
+      Voz.audios = Voz.audios.filter(a => a.id !== ap.dataset.apagarAud);
+      renderAudiosVoz();
+      Rascunho.mudou(0);
+      return;
+    }
+    const pl = e.target.closest('[data-tocar]');
+    if (!pl) return;
+    const a = Voz.audios.find(x => x.id === pl.dataset.tocar);
+    if (!a) return;
+    if (Voz.tocando && Voz.tocando.id === a.id) { pararAudioVoz(); return; }
+    pararAudioVoz();
+    const linha = pl.closest('.aud');
+    const el = new Audio(urlDe(a.blob));
+    const t0 = Date.now();
+    const desenhar = () => {
+      const seg = Math.min(a.duracao, isFinite(el.currentTime) && el.currentTime > 0 ? el.currentTime : (Date.now() - t0) / 1000);
+      const pct = Math.min(100, seg / a.duracao * 100);
+      linha.querySelector('.bar b').style.width = pct + '%';
+      linha.querySelector('.bar i').style.left = pct + '%';
+      linha.querySelector('.t').textContent = `${fmtDuracao(Math.floor(seg))} / ${fmtDuracao(a.duracao)}`;
+    };
+    Voz.tocando = { id: a.id, el, relogio: setInterval(desenhar, 200) };
+    linha.classList.add('tocando');
+    pl.textContent = '❚❚';
+    el.onended = () => { desenhar(); pararAudioVoz(); linha.querySelector('.bar b').style.width = '0%'; linha.querySelector('.bar i').style.left = '0%'; linha.querySelector('.t').textContent = `0:00 / ${fmtDuracao(a.duracao)}`; };
+    try { await el.play(); } catch (err) { pararAudioVoz(); toast('Não deu para tocar o áudio.'); }
+  });
 
   function renderFotosVoz() {
     listasVisor['voz-fotos'] = Voz.fotos.map(f => ({ chave: 'n:' + f.id, blob: f.blob, arquivoId: '' }));
     $('voz-fotos').innerHTML = Voz.fotos.map(f => miniatura(f.blob, 'n:' + f.id)).join('') || '<small class="dica">Nenhuma foto.</small>';
+    atualizarJuntaVoz();
     Rascunho.mudou(); // v17
   }
   $('voz-fotos').addEventListener('click', (e) => {
@@ -2437,25 +2641,28 @@
 
   $('voz-salvar').onclick = async () => {
     if (Gravador.gravando()) await pararGravacao();
-    if (!Voz.audio) return;
+    if (!Voz.audios.length) return;
+    pararAudioVoz();
     const agora = Date.now();
     const gps = Voz.gps || {};
     const l = {
       id: Voz.token || novoId(), origem: 'voz', status: 'aguardando_ia', dataHora: agora, criadoEm: agora, alteradoEm: agora, // v17: o id é o do rascunho
       descricao: '', itens: [], valorTotal: null, categoria: '', meioPagamento: '', banco: '', titular: '', estabelecimento: '',
       lat: gps.lat != null ? gps.lat : null, lng: gps.lng != null ? gps.lng : null, precisao: gps.precisao != null ? gps.precisao : null,
+      audiosVoz: Voz.audios.length, fotosNota: Voz.fotos.length, // v19: o servidor espera todos chegarem antes de chamar a IA
       sync: 'pendente', versaoBase: 0
     };
     $('voz-salvar').disabled = true;
     try {
       // v17: tudo junto, numa gravação só (ou tudo, ou nada), gravada de verdade no celular
-      const ops = [['lancamentos', l], ['arquivos', {
-        id: novoId(), lancamentoId: l.id, tipo: 'audio', mime: Voz.audio.type || 'audio/webm', blob: Voz.audio,
-        tamanho: Voz.audio.size, duracao: Voz.duracao, criadoEm: agora, enviado: false
-      }]];
+      const ops = [['lancamentos', l]];
+      Voz.audios.forEach((a, i) => ops.push(['arquivos', {
+        id: novoId(), lancamentoId: l.id, tipo: 'audio', mime: a.blob.type || 'audio/webm', blob: a.blob,
+        tamanho: a.blob.size, duracao: a.duracao, criadoEm: agora + i, enviado: false, ordem: i + 1
+      }]));
       Voz.fotos.forEach((f, i) => ops.push(['arquivos', {
         id: f.id, lancamentoId: l.id, tipo: 'foto', mime: 'image/jpeg', blob: f.blob,
-        tamanho: f.blob.size, criadoEm: agora + 1 + i, enviado: false
+        tamanho: f.blob.size, criadoEm: agora + 20 + i, enviado: false
       }]));
       await Banco.gravarJunto(ops);
     } catch (e) {
@@ -2464,7 +2671,7 @@
       return;
     }
     Rascunho.apagar(); // v17
-    toast('Áudio salvo. A IA preenche o resto sozinha.', 4000); // v17: o envio fica em segundo plano
+    toast(Voz.audios.length > 1 ? 'Áudios salvos. A IA preenche o resto sozinha.' : 'Áudio salvo. A IA preenche o resto sozinha.', 4000); // v17: o envio fica em segundo plano
     concluirEVoltar();
     agendarSync(500);
   };
@@ -2486,9 +2693,14 @@
     const qr = qrDaNota();
     const el = $('foto-qr');
     el.className = 'foto-qr' + (qr ? ' achou' : '');
-    el.textContent = !Foto.fotos.length ? ''
-      : qr ? '✓ QR Code da nota encontrado: os dados virão do site da SEFAZ.'
-        : 'QR Code não encontrado nas fotos: a IA vai ler a nota.';
+    const n = Foto.fotos.length;
+    el.textContent = !n ? ''
+      : n > 1 ? (qr ? '✓ QR Code encontrado. Como há mais de uma foto, a IA também lê todas elas.' : 'QR Code não encontrado nas fotos: a IA vai ler todas as fotos.')
+        : qr ? '✓ QR Code da nota encontrado: os dados virão do site da SEFAZ.'
+          : 'QR Code não encontrado nas fotos: a IA vai ler a nota.';
+    // v19: a IA lê todas as fotos; mais de uma nota vira um lançamento só
+    $('foto-junta').classList.toggle('oculto', n < 2);
+    $('foto-junta').innerHTML = `🤖 A IA lê <b>as ${n} fotos</b>. Se forem notas diferentes, tudo vira <b>um lançamento só</b>: os itens ficam separados por nota e o total é a soma.`;
     $('foto-camera-texto').textContent = Foto.fotos.length ? 'Tirar mais uma foto' : 'Tirar foto';
     $('foto-salvar').disabled = !Foto.fotos.length;
     Rascunho.mudou(); // v17
@@ -2779,13 +2991,12 @@
       id, tela: 'voz',
       estado: () => {
         if ('voz:' + Voz.token !== id) return null;
-        let audio = Voz.audio;
-        let duracao = Voz.duracao;
-        if (!audio && Gravador.gravando()) { const p = Gravador.parcial(); if (p) { audio = p.blob; duracao = p.duracao; } }
-        if (!audio && !Voz.fotos.length) return null;
-        const arquivos = Voz.fotos.map(f => ({ id: f.id, tipo: 'foto', blob: f.blob }));
-        if (audio) arquivos.unshift({ id: Voz.audioId, tipo: 'audio', blob: audio, duracao, mime: audio.type || 'audio/webm' });
-        const detalhe = [audio ? 'áudio de ' + fmtDuracao(duracao) : '', Voz.fotos.length ? plural(Voz.fotos.length, '1 foto', '# fotos') : ''].filter(Boolean).join(' · ');
+        const audios = Voz.audios.map(a => ({ id: a.id, tipo: 'audio', blob: a.blob, duracao: a.duracao, mime: a.blob.type || 'audio/webm' }));
+        if (Gravador.gravando()) { const p = Gravador.parcial(); if (p) audios.push({ id: Voz.audioId, tipo: 'audio', blob: p.blob, duracao: p.duracao, mime: p.blob.type || 'audio/webm' }); }
+        if (!audios.length && !Voz.fotos.length) return null;
+        const arquivos = audios.concat(Voz.fotos.map(f => ({ id: f.id, tipo: 'foto', blob: f.blob })));
+        const seg = audios.reduce((t, a) => t + (a.duracao || 0), 0);
+        const detalhe = [audios.length > 1 ? `${audios.length} áudios (${fmtDuracao(seg)})` : audios.length ? 'áudio de ' + fmtDuracao(seg) : '', Voz.fotos.length ? plural(Voz.fotos.length, '1 foto', '# fotos') : ''].filter(Boolean).join(' · ');
         return { tipo: 'voz', titulo: 'Lançamento por voz não salvo', icone: '🎤', detalhe, alvo: { loja: 'lancamentos', id: Voz.token }, dados: { gps: Voz.gps || null, token: Voz.token }, arquivos };
       }
     };
@@ -2807,6 +3018,7 @@
   async function restaurarForm(r) {
     const d = r.dados || {};
     Form.modo = d.modo || 'novo';
+    Form.repetidoOk = false; // v19
     Form.l = d.l;
     Form.fotosNovas = r.arquivos.filter(a => a.tipo === 'foto').map(a => ({ id: a.id, blob: a.blob, qr: a.qr || '' }));
     Form.removerIds = d.removerIds || [];
@@ -2828,16 +3040,8 @@
     Voz.token = d.token || Voz.token;
     Voz.gps = d.gps || null;
     Voz.fotos = r.arquivos.filter(a => a.tipo === 'foto').map(a => ({ id: a.id, blob: a.blob }));
-    const audio = r.arquivos.find(a => a.tipo === 'audio');
-    if (audio) {
-      Voz.audio = audio.blob;
-      Voz.audioId = audio.id;
-      Voz.duracao = audio.duracao || 1;
-      $('voz-tempo').textContent = `Áudio de ${fmtDuracao(Voz.duracao)} gravado`;
-      $('voz-audio').src = urlDe(audio.blob);
-      $('voz-previa').classList.remove('oculto');
-      $('voz-salvar').disabled = false;
-    }
+    Voz.audios = r.arquivos.filter(a => a.tipo === 'audio' && a.blob).map(a => ({ id: a.id, blob: a.blob, duracao: a.duracao || 1 })); // v19: todos
+    renderAudiosVoz();
     renderFotosVoz();
     Rascunho.comecar(rascunhoVoz());
     Rascunho.faixaRecuperado($('tela-voz').querySelector('.conteudo'));
@@ -3037,6 +3241,7 @@
       ['Último erro', erro && erro.mensagem ? `${quando(erro.quando)}: ${erro.mensagem}` : 'nenhum']
     ];
     $('cfg-info').innerHTML = itens.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+    renderEspaco().catch(() => {}); // v19
   }
 
   // "Limpar dados": apaga do celular as fotos e os áudios que já estão no servidor (os gastos ficam);
@@ -3046,38 +3251,114 @@
     return Math.max(1, Math.round(bytes / 1024)) + ' KB';
   }
   $('cfg-lugares').onclick = () => Lugares.ir('lugares', {}); // V12
-  $('cfg-limpar').onclick = async () => {
+  // v19: o espaço usado no celular (por tipo, já enviado, esperando o envio e o app inteiro)
+  const TIPOS_ESPACO = [
+    { tipo: 'foto', ic: '📷', nome: 'Fotos', cor: '#2f6fb0', um: '1 foto', varios: '# fotos', desc: 'notas, comprovantes e veículos' },
+    { tipo: 'audio', ic: '🎤', nome: 'Áudios', cor: '#e39b2f', um: '1 áudio', varios: '# áudios', desc: 'lançamentos por voz' },
+    { tipo: 'documento', ic: '📄', nome: 'Arquivos', cor: '#7c5cc4', um: '1 arquivo', varios: '# arquivos', desc: 'PDF e XML' }
+  ];
+  function tipoEspaco(a) { return a.tipo === 'foto' ? 'foto' : a.tipo === 'audio' ? 'audio' : 'documento'; }
+  async function contarEspaco() {
     const arqs = (await Banco.todos('arquivos')).filter(a => a.blob && !a.remover);
-    const enviados = arqs.filter(a => a.enviado);
-    const pendentes = arqs.filter(a => !a.enviado && !a.limparAoEnviar);
-    // v17: sem falar do que ainda não foi enviado (o envio fica em segundo plano)
-    if (!enviados.length) {
-      toast(arqs.length ? 'Não há fotos nem áudios para apagar agora.' : 'Não há fotos nem áudios guardados neste celular.', 4500);
+    const r = { total: 0, enviados: 0, esperando: 0, porTipo: {} };
+    TIPOS_ESPACO.forEach(t => { r.porTipo[t.tipo] = { n: 0, bytes: 0, nEnv: 0, bytesEnv: 0, nEsp: 0, bytesEsp: 0 }; });
+    arqs.forEach(a => {
+      const b = (a.blob && a.blob.size) || 0;
+      const t = r.porTipo[tipoEspaco(a)];
+      t.n++; t.bytes += b; r.total += b;
+      if (a.enviado) { t.nEnv++; t.bytesEnv += b; r.enviados += b; } else { t.nEsp++; t.bytesEsp += b; r.esperando += b; }
+    });
+    return { r, arqs };
+  }
+  function mb(bytes) {
+    if (!bytes) return '0 MB';
+    return bytes < 1048576 ? tamanhoTexto(bytes) : (bytes / 1048576).toFixed(1).replace('.', ',') + ' MB';
+  }
+  async function renderEspaco() {
+    const el = $('cfg-espaco');
+    if (!el) return;
+    const { r } = await contarEspaco();
+    let app = null;
+    try { const e = await navigator.storage.estimate(); app = e.usage || null; } catch (x) { /* opcional */ }
+    const limpeza = await Banco.lerConfig('ultimaLimpeza', null);
+    const barra = r.total ? TIPOS_ESPACO.map(t => {
+      const pct = r.porTipo[t.tipo].bytes / r.total * 100;
+      return pct ? `<i style="width:${Math.max(1, pct).toFixed(1)}%;background:${t.cor}"></i>` : '';
+    }).join('') : '';
+    const linhas = TIPOS_ESPACO.map(t => {
+      const x = r.porTipo[t.tipo];
+      const nome = x.n ? plural(x.n, t.um, t.varios) : '0 ' + t.nome.toLowerCase();
+      const extra = t.tipo === 'documento' && x.n ? ' (PDF e XML)' : x.n && !x.nEnv ? ' (esperando o envio)' : '';
+      return `<div class="lin"><span><i class="pt" style="background:${t.cor}"></i>${t.ic} ${nome}${extra}</span><b>${mb(x.bytes)}</b></div>`;
+    }).join('');
+    const hoje = limpeza && new Date(limpeza.em).toDateString() === new Date().toDateString();
+    const ok = limpeza && limpeza.bytes && Date.now() - limpeza.em < 7 * 86400000
+      ? `<div class="ok">✓ Limpo ${hoje ? 'hoje' : 'em ' + new Date(limpeza.em).toLocaleDateString('pt-BR')} às ${new Date(limpeza.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}: ${mb(limpeza.bytes)} liberados</div>` : '';
+    const partes = r.enviados && r.esperando
+      ? `<div class="lin sep"><span>Já enviados (dá para apagar)</span><b>${mb(r.enviados)}</b></div><div class="lin"><span>Esperando o envio (ficam)</span><b>${mb(r.esperando)}</b></div>`
+      : r.enviados ? `<div class="lin sep"><span>Já enviados (dá para apagar)</span><b>${mb(r.enviados)}</b></div>` : '';
+    el.innerHTML = `<div class="tot"><span>📦 Guardado neste celular</span><b>${mb(r.total)}</b></div>` +
+      `<div class="barra">${barra}</div>${linhas}${partes}${ok}` +
+      (app ? `<small class="tudo">O app inteiro ocupa <b>${mb(Math.max(app, r.total))}</b> neste celular (contando o próprio app e os lançamentos, que não são apagados).</small>` : '');
+    $('cfg-limpar').textContent = r.enviados ? `🧹 Limpar dados (liberar ${mb(r.enviados)})` : '🧹 Limpar dados';
+  }
+
+  // v19: ao tocar em "Limpar dados", escolher o que apagar (tudo vem marcado)
+  $('cfg-limpar').onclick = async () => {
+    const { r, arqs } = await contarEspaco();
+    if (!r.enviados) {
+      toast(arqs.length ? 'Não há fotos, áudios nem arquivos para apagar agora: tudo ainda está esperando o envio.' : 'Não há fotos, áudios nem arquivos guardados neste celular.', 4500);
       return;
     }
-    const bytes = enviados.reduce((t, a) => t + ((a.blob && a.blob.size) || 0), 0);
-    const fotos = enviados.filter(a => a.tipo === 'foto').length;
-    const audios = enviados.length - fotos;
-    const partes = [];
-    if (fotos) partes.push(plural(fotos, '1 foto', '# fotos'));
-    if (audios) partes.push(plural(audios, '1 áudio', '# áudios'));
-    const msg = `Apagar deste celular ${partes.join(' e ')} (${tamanhoTexto(bytes)}) que já ${enviados.length === 1 ? 'está' : 'estão'} no servidor? ` +
-      'Os gastos continuam aqui, e as fotos e os áudios continuam guardados no servidor.';
-    if (!(await confirmar(msg, 'Limpar', 'Cancelar'))) return;
+    const marcados = new Set(TIPOS_ESPACO.filter(t => r.porTipo[t.tipo].nEnv).map(t => t.tipo));
+    const montar = () => {
+      const tot = TIPOS_ESPACO.reduce((s, t) => s + (marcados.has(t.tipo) ? r.porTipo[t.tipo].bytesEnv : 0), 0);
+      const ops = TIPOS_ESPACO.map(t => {
+        const x = r.porTipo[t.tipo];
+        const on = marcados.has(t.tipo);
+        const vazio = !x.nEnv;
+        return `<button type="button" class="lp-op ${on ? 'on' : 'off'}" data-lp="${t.tipo}"${vazio ? ' disabled' : ''}><span class="cx">${on ? '✓' : ''}</span><span class="ic">${t.ic}</span>` +
+          `<span class="tx"><b>${t.nome}</b><small>${vazio ? 'nada para apagar' : plural(x.nEnv, t.um, t.varios) + ' (' + t.desc + ')'}</small></span><span class="mb">${mb(x.bytesEnv)}</span></button>`;
+      }).join('');
+      return '<h2>🧹 Limpar dados</h2><p class="exp-sub">Escolha o que apagar <b>deste celular</b>. Tudo continua guardado no servidor (dá para ver de novo com internet).</p>' + ops +
+        `<div class="lp-tot"><span>Vai liberar</span><b>${mb(tot)}</b></div>` +
+        `<p class="lp-nota">Só sai o que já foi enviado.${r.esperando ? ` O que ainda está esperando o envio (${mb(r.esperando)}) fica, e sai sozinho depois de enviado.` : ''} Os gastos continuam aqui.</p>` +
+        `<div class="botoes"><button class="botao" type="button" id="lp-cancelar">Cancelar</button><button class="botao primario" type="button" id="lp-ok"${tot ? '' : ' disabled'}>${tot ? 'Limpar ' + mb(tot) : 'Nada marcado'}</button></div>`;
+    };
+    const escolha = await new Promise((resolve) => {
+      abrirDialogo('<div class="fundo-dialogo"><div class="dialogo exportar limpar-dados" role="dialog" aria-label="Limpar dados" id="exp-caixa"></div></div>', () => resolve(null));
+      const caixa = $('exp-caixa');
+      const desenhar = () => { caixa.innerHTML = montar(); };
+      desenhar();
+      caixa.addEventListener('click', (e) => {
+        const op = e.target.closest('[data-lp]');
+        if (op && !op.disabled) {
+          const t = op.dataset.lp;
+          if (marcados.has(t)) marcados.delete(t); else marcados.add(t);
+          desenhar();
+          return;
+        }
+        if (e.target.closest('#lp-cancelar')) { fecharDialogo(); resolve(null); }
+        else if (e.target.closest('#lp-ok')) { fecharDialogo(); resolve(new Set(marcados)); }
+      });
+    });
+    if (!escolha || !escolha.size) return;
     let liberados = 0;
-    for (const a of enviados.concat(pendentes)) {
+    for (const a of arqs) {
+      if (!escolha.has(tipoEspaco(a))) continue;
       const atual = await Banco.obter('arquivos', a.id);
       if (!atual || !atual.blob) continue;
       if (atual.enviado) {
         liberados += atual.blob.size || 0;
         atual.blob = null;
         atual.limpoEm = Date.now();
-      } else {
+      } else if (!atual.limparAoEnviar) {
         atual.limparAoEnviar = true;
-      }
+      } else continue;
       await Banco.gravar('arquivos', atual);
     }
-    toast(liberados ? `Pronto: ${tamanhoTexto(liberados)} liberados.` : 'Pronto.', 4500);
+    if (liberados) await Banco.gravarConfig('ultimaLimpeza', { em: Date.now(), bytes: liberados });
+    toast(liberados ? `Pronto: ${mb(liberados)} liberados.` : 'Pronto.', 4500);
     renderInfo();
   };
   $('cfg-sync').onclick = async () => {
@@ -3433,14 +3714,26 @@
     const itens = (l.itens || []).filter(i => i.nome || i.valor != null);
     if (itens.length) {
       const soma = itens.reduce((s2, i) => s2 + (Number(i.valor) || 0), 0);
-      corpo += `<div class="ver-secao">${l.origem === 'foto' ? 'Itens da nota' : 'Itens'}</div><div class="ver-caixa">` +
-        itens.map(i => { const q = textoQtdItem(i); return `<div class="ver-item"><div>${esc(i.nome || 'Item')}${q ? `<small>${esc(q)}</small>` : ''}${i.auto ? '<small class="auto18">🤖 incluído pelo app</small>' : ''}</div><b>${i.valor != null ? brl(i.valor) : '—'}</b></div>`; }).join('') +
+      const notas = Array.isArray(l.notas) && l.notas.length > 1 ? l.notas : []; // v19: itens separados por nota
+      let notaAtual = 0;
+      corpo += `<div class="ver-secao">${notas.length ? `Itens das ${notas.length} notas` : l.origem === 'foto' ? 'Itens da nota' : 'Itens'}</div><div class="ver-caixa">` +
+        itens.map(i => {
+          const q = textoQtdItem(i);
+          let sep = '';
+          if (notas.length && i.nota && i.nota !== notaAtual) {
+            notaAtual = i.nota;
+            const n = notas.find(x => x.n === i.nota) || {};
+            sep = `<div class="nota-sep"><span>🧾 Nota ${i.nota}${n.estabelecimento ? ' · ' + esc(n.estabelecimento) : ''}</span>${n.valor != null ? `<b>${brl(n.valor)}</b>` : ''}</div>`;
+          }
+          return sep + `<div class="ver-item"><div>${esc(i.nome || 'Item')}${q ? `<small>${esc(q)}</small>` : ''}${i.auto ? '<small class="auto18">🤖 incluído pelo app</small>' : ''}</div><b>${i.valor != null ? brl(i.valor) : '—'}</b></div>`;
+        }).join('') +
         (itens.length > 1 ? `<div class="ver-item total"><div><b>Total</b></div><b>${brl(l.valorTotal != null ? l.valorTotal : Math.round(soma * 100) / 100)}</b></div>` : '') + '</div>';
     }
     if (l.ajusteAuto) corpo += htmlAjuste(l); // v18
     if (l.transcricao) corpo += `<div class="ver-secao">O que você falou</div><div class="ver-caixa"><div class="ver-lin"><span>“${esc(l.transcricao)}”</span></div></div>`;
     const fotos = arqs.filter(a => a.tipo === 'foto');
-    const audio = arqs.find(a => a.tipo === 'audio');
+    const audios = arqs.filter(a => a.tipo === 'audio').sort((x, y) => (x.ordem || 0) - (y.ordem || 0) || (x.criadoEm || 0) - (y.criadoEm || 0)); // v19: vários
+    const audio = audios[0];
     const docs = arqs.filter(a => a.tipo === 'documento'); // v18: PDF e XML
     if (l.origem === 'arquivo' && (docs.length || fotos.length)) {
       corpo += `<div class="ver-secao">${docs.length + fotos.length > 1 ? 'Arquivos' : 'Arquivo'}</div><div class="arq-lista ver-arqs">` +
@@ -3449,10 +3742,12 @@
       corpo += '<div class="ver-secao">Arquivos</div><div class="arq-lista ver-arqs">' + docs.map(a => htmlArquivo(a, true)).join('') + '</div>';
     }
     if (fotos.length || audio) {
-      if (l.origem !== 'arquivo') corpo += `<div class="ver-secao">${l.origem === 'foto' ? (fotos.length > 1 ? 'Fotos da nota' : 'Foto da nota') : (fotos.length ? 'Fotos e áudio' : 'Áudio')}</div>`;
+      const pa = audios.length > 1 ? 'áudios' : 'áudio';
+      if (l.origem !== 'arquivo') corpo += `<div class="ver-secao">${l.origem === 'foto' ? (fotos.length > 1 ? 'Fotos da nota' : 'Foto da nota') : (fotos.length ? 'Fotos e ' + pa : pa.charAt(0).toUpperCase() + pa.slice(1))}</div>`;
       corpo +=
         `<div class="ver-fotos" id="ver-fotos">${fotosVerHtml(fotos, 'ver-fotos')}` +
-        (audio ? (audio.blob ? `<audio controls src="${urlDe(audio.blob)}" class="ver-audio"></audio>` : '<div class="audio">🎤 Áudio guardado no servidor</div>') : '') + '</div>';
+        audios.map((a, k) => (audios.length > 1 ? `<div class="ver-aud-n">🎤 Áudio ${k + 1}</div>` : '') +
+          (a.blob ? `<audio controls src="${urlDe(a.blob)}" class="ver-audio"></audio>` : '<div class="audio">🎤 Áudio guardado no servidor</div>')).join('') + '</div>';
     }
     corpo += rodapeVer(true);
     return { titulo: 'Lançamento', sub: dataTxt, corpo, podeEditar: true, editar: () => editarLancamento(id) };

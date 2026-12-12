@@ -92,7 +92,9 @@ const Melhorias = (() => {
     76: 'Grupo: Cobrar (desligada)',
     77: 'Relatório: Pneus · Informar uma troca antiga',
     78: 'Fotos do veículo (tiradas no cadastro, pela Galeria)', // v17
-    79: 'Lançar por arquivo' // v18
+    79: 'Lançar por arquivo', // v18
+    80: 'Relatório dos lançamentos (Excel ou PDF)', // v19
+    81: 'Limpar dados (escolher o que apagar)' // v19
   };
   const LISTA = { manutencao: 20, seguro: 23, ipva: 26, licenciamento: 28, multa: 30, outros: 32, galeria: 34 };
   const ITEM = { abastecimento: 19, manutencao: 21, seguro: 24, ipva: 27, licenciamento: 29, multa: 31, outros: 33, galeria: 35 };
@@ -116,6 +118,8 @@ const Melhorias = (() => {
     else if (document.querySelector('.aviso-pedido.feliz')) num = 60; // V10
     else if (document.querySelector('.aviso-pedido.triste')) num = 61;
     else if (document.querySelector('.folha-mais') && App().telaAtual() === 'lancamentos') num = 56;
+    else if (document.querySelector('.dialogo.rel-lanc')) num = 80; // v19
+    else if (document.querySelector('.dialogo.limpar-dados')) num = 81; // v19
     else if (document.querySelector('.dialogo.exportar')) num = 46; // V8
     else if (document.querySelector('.dialogo.ff-folha')) num = App().telaAtual() === 'veiculo' ? 73 : 72; // V16
     else if (document.querySelector('.dialogo.rd-folha')) num = 70; // V16

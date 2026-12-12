@@ -157,6 +157,8 @@
     <div class="totais" id="totais"></div>
     <div class="extrato-titulo ext-linha"><span>Extrato</span><span class="ext-filtros" id="ext-filtros"></span></div>
     <div id="ext-aviso"></div>
+    <div class="busca-ext"><input id="ext-busca" type="search" placeholder="🔎 Buscar (lugar, descrição ou item da nota)" autocomplete="off" enterkeyhint="search" aria-label="Buscar nos lançamentos"></div>
+    <div id="ext-achou" class="ext-achou"></div>
     <div id="lista" class="com-fab"></div>
     <button id="lc-mais" class="fab" type="button" aria-label="Lançar" title="Lançar"><span aria-hidden="true">+</span></button>
   </section>
@@ -274,12 +276,13 @@
       <button id="voz-mic" class="mic" aria-label="Gravar">🎤</button>
       <div id="voz-tempo" class="voz-tempo">Toque para gravar</div>
       <div id="voz-previa" class="oculto">
-        <audio id="voz-audio" controls></audio>
-        <button class="botao pequeno" id="voz-regravar">Gravar de novo</button>
+        <div class="audios" id="voz-audios"></div>
+        <div class="grav-mais"><button class="botao pequeno destaque" type="button" id="voz-mais">➕ Gravar mais</button></div>
       </div>
 
       <label>Fotos da nota ou comprovante <small>(opcional)</small></label>
       <div class="fotos" id="voz-fotos"></div>
+      <div class="ia-junta oculto" id="voz-junta"></div>
       <div class="linha-botoes botoes-foto">
         <button class="botao pequeno" type="button" id="voz-camera">📷 Tirar foto</button>
         <label class="botao pequeno arquivo">🖼️ Galeria<input type="file" accept="image/*" multiple id="voz-galeria"></label>
@@ -297,10 +300,11 @@
       <span></span>
     </header>
     <div class="conteudo">
-      <p class="dica-foto">Tire a foto da nota fiscal ou do cupom. O app lê os itens, os valores, o local, a data e a hora.
-        Nota comprida? Tire mais de uma foto, de cima para baixo.</p>
+      <p class="dica-foto">Tire a foto da nota fiscal ou do cupom. O app lê os itens, os valores, o local, a data e a hora.<br>
+        <b>Mais de uma nota, nota comprida ou o comprovante junto?</b> Tire uma foto de cada: tudo vira <b>um lançamento só</b>.</p>
       <div class="fotos fotos-nota" id="foto-lista"></div>
       <div id="foto-qr" class="foto-qr"></div>
+      <div class="ia-junta oculto" id="foto-junta"></div>
       <div class="linha-botoes botoes-foto grandes">
         <button class="botao" type="button" id="foto-camera"><span class="icone-grande" aria-hidden="true">📷</span><span id="foto-camera-texto">Tirar foto</span></button>
         <label class="botao arquivo"><span class="icone-grande" aria-hidden="true">🖼️</span>Galeria<input type="file" accept="image/*" multiple id="foto-galeria"></label>
@@ -372,6 +376,7 @@
 
       <h3>Limpar dados</h3>
       <p class="dica">Apaga deste celular as fotos e os áudios que já foram enviados, para liberar espaço. Os gastos continuam aqui, e as fotos e os áudios continuam guardados no servidor (dá para ver de novo quando tiver internet).</p>
+      <div class="espaco" id="cfg-espaco"><small class="dica">Calculando o espaço usado…</small></div>
       <button class="botao" id="cfg-limpar" type="button">🧹 Limpar dados</button>
 
       <h3>Remover o app</h3>
@@ -788,6 +793,7 @@
   <script src="lugares.js"></script>
   <script src="radar.js"></script>
   <script src="exportar.js"></script>
+  <script src="relatorio-lanc.js"></script>
   <script src="pedidos-fundo.js"></script>
   <script src="melhorias.js"></script>
   <script src="app.js"></script>
