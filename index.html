@@ -156,9 +156,13 @@
     <div id="lc-grupos" class="lc-grupos"></div>
     <div class="totais" id="totais"></div>
     <div class="extrato-titulo ext-linha"><span>Extrato</span><span class="ext-filtros" id="ext-filtros"></span></div>
+    <div class="vis-tog" id="ext-vista" role="group" aria-label="Ver em lista ou em calendário">
+      <button type="button" data-vista="lista" class="on" aria-pressed="true">☰ Lista</button><button type="button" data-vista="cal" aria-pressed="false">📅 Calendário</button>
+    </div>
     <div id="ext-aviso"></div>
-    <div class="busca-ext"><input id="ext-busca" type="search" placeholder="🔎 Buscar (lugar, descrição ou item da nota)" autocomplete="off" enterkeyhint="search" aria-label="Buscar nos lançamentos"></div>
+    <div id="ext-buscando"></div>
     <div id="ext-achou" class="ext-achou"></div>
+    <div id="cal" class="cal com-fab oculto"></div>
     <div id="lista" class="com-fab"></div>
     <button id="lc-mais" class="fab" type="button" aria-label="Lançar" title="Lançar"><span aria-hidden="true">+</span></button>
   </section>
@@ -213,6 +217,7 @@
     </header>
     <div class="conteudo">
       <div id="form-ia"></div>
+      <div class="dia-aviso oculto" id="f-dia-aviso"></div>
 
       <label for="f-data">Data e hora</label>
       <div class="campo-data"><input type="datetime-local" id="f-data"><span class="data-txt" id="f-data-txt" aria-hidden="true"></span></div>
@@ -363,6 +368,7 @@
 
       <h3>Lugares</h3>
       <button class="botao" id="cfg-lugares" type="button">📍 Meus lugares</button>
+      <button class="botao" id="cfg-contas-fixas" type="button">📌 Contas fixas</button>
       <p class="dica">Os postos, oficinas e outros lugares que você já usou. Dá para marcar os favoritos ⭐, corrigir o nome e marcar o lugar no mapa.</p>
 
       <h3>Câmera</h3>
@@ -626,6 +632,14 @@
   </section>
 
   <!-- V12: Meus lugares e um lugar -->
+  <section id="tela-contas-fixas" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="cf-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">📌 Contas fixas</div><div class="topo-sub">Aparecem no calendário como previstas</div></div>
+      <span></span>
+    </header>
+    <div class="conteudo" id="cf-corpo"></div>
+  </section>
   <section id="tela-lugares" class="tela oculto">
     <header class="topo">
       <button class="botao-icone" id="lg-voltar" aria-label="Voltar">←</button>
@@ -792,6 +806,8 @@
   <script src="vendor/leaflet.js"></script>
   <script src="lugares.js"></script>
   <script src="radar.js"></script>
+  <script src="contas-fixas.js"></script>
+  <script src="calendario.js"></script>
   <script src="exportar.js"></script>
   <script src="relatorio-lanc.js"></script>
   <script src="pedidos-fundo.js"></script>

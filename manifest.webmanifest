@@ -6,7 +6,7 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "any",
   "related_applications": [
     { "platform": "webapp", "url": "https://rodolfoferrazolli.github.io/gastos/manifest.webmanifest" }
   ],

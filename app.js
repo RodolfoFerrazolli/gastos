@@ -43,6 +43,13 @@
   // Histórico das versões (o mais novo primeiro). Aparece em Configurações > "O que há de novo"
   // e abre sozinho uma vez depois de cada atualização.
   const NOVIDADES = [
+    { titulo: 'Versão 20', itens: [
+      '📅 <b>Calendário:</b> na tela Lançamentos, o botão <b>Lista | Calendário</b>. Cada dia mostra o total gasto (azul mais forte = dia mais caro). Troque de mês pelas setas ou arrastando para o lado; o <b>📆 Ano</b> mostra os 12 meses. O app lembra a sua escolha.',
+      '👆 Toque num dia para ver os lançamentos dele. Num dia que passou, o <b>＋ Lançar neste dia</b> já abre com a data certa (sem pegar a localização).',
+      '📌 <b>Contas fixas</b> (Configurações): aluguel, internet… aparecem no calendário no dia certo, tracejadas, até você lançar com um toque ("✓ Já paguei").',
+      '🔎 A <b>busca</b> agora fica dentro do <b>Filtrar</b> (sobra mais espaço na tela). Enquanto houver uma busca, ela aparece em cima, com o ✕ para limpar.',
+      '📱 O app funciona com o celular <b>deitado</b>: a lista em duas colunas e o calendário ao lado dos lançamentos do dia. (Se o app instalado ainda não girar, espere um pouco: o Chrome atualiza isso sozinho.)'
+    ] },
     { titulo: 'Versão 19', itens: [
       '📊 <b>Relatório dos lançamentos:</b> no + da tela Lançamentos, "Relatório (Excel ou PDF)". <b>Completo</b> (você só escolhe o período) ou <b>Personalizado</b> (escolhe o que mostrar, os filtros e as partes). Sai em Excel, LibreOffice, link do Google Planilhas ou PDF.',
       '👥 <b>Relatório da viagem em grupo:</b> na tela do relatório do grupo, o botão "Exportar o relatório da viagem".',
@@ -762,6 +769,7 @@
     if (destino && Grupos.ehTela(destino.tela)) { Grupos.mostrar(destino.tela, destino.dados); return; }
     if (destino && Lugares.ehTela(destino.tela)) { Lugares.mostrar(destino.tela, destino.dados); return; } // V12
     if (destino && Radar.ehTela(destino.tela)) { Radar.mostrar(destino.tela, destino.dados); return; } // V15
+    if (destino && ContasFixas.ehTela(destino.tela)) { ContasFixas.mostrar(); return; } // v20
     if (destino && destino.tela === 'config') { abrirConfig(false); return; } // V12: voltando de Meus lugares
     if (destino && destino.tela === 'lancamentos') exibirLancamentos(false);
     else exibirInicio();
@@ -964,8 +972,9 @@
     await Banco.limpar('arquivos');
     await Banco.limpar('veiculos');
     await Banco.limpar('registros');
-    for (const k of ['desde', 'ultimaSync', 'ultimoErro', 'iaLimite', 'grupos', 'lugares']) await Banco.apagar('config', k);
+    for (const k of ['desde', 'ultimaSync', 'ultimoErro', 'iaLimite', 'grupos', 'lugares', 'contasFixas']) await Banco.apagar('config', k);
     Lugares.invalidar();
+    ContasFixas.invalidar(); // v20
   }
 
   async function concluirEntrada(r, anterior, temp) {
@@ -1292,7 +1301,7 @@
     return { desde: d.getTime(), ate: 0 };
   }
   function filtroAtivo(F) { return !!F.periodo || (F.tipos && F.tipos.length > 0); }
-  function qtdFiltros(F) { return (F.periodo ? 1 : 0) + (F.tipos && F.tipos.length ? 1 : 0); }
+  function qtdFiltros(F) { return (F.periodo ? 1 : 0) + (F.tipos && F.tipos.length ? 1 : 0) + (F.busca ? 1 : 0); }
   function juntarE(l) { return l.length < 2 ? (l[0] || '') : l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1]; }
   /** "lançamentos e veículos, de 01/11/2026 a 30/11/2026" */
   function textoFiltro(F, tipos, unidade = 'dias') {
@@ -1333,8 +1342,13 @@
       opts.tipos.map(([k, em, nome]) => `<button type="button" class="chip${R.tipos.includes(k) ? ' on' : ''}" data-ff-tipo="${k}">${em} ${nome}</button>`).join('') + '</div>' +
       '<p class="sub ff-dica">Dá para marcar mais de um. Marcando todos, volta para <b>Tudo</b>.</p>';
     const corpo = () => (opts.tiposPrimeiro ? secTipos() + secPeriodo() : secPeriodo() + secTipos());
+    const temBusca = opts.busca != null; // v20: a busca da tela Lançamentos
     abrirDialogo('<div class="fundo-dialogo folha-fundo" id="ff-fundo"><div class="dialogo g-folha ff-folha" role="dialog" aria-label="Filtrar">' +
-      `<div class="puxador" aria-hidden="true"></div><h3>${esc(opts.titulo || 'Filtrar')}</h3><div id="ff-chips">${corpo()}</div>` +
+      `<div class="puxador" aria-hidden="true"></div><h3>${esc(opts.titulo || 'Filtrar')}</h3>` +
+      (temBusca ? '<div class="folha-sec">🔎 Buscar</div>' +
+        `<input id="ff-busca" class="ff-busca" type="search" placeholder="Lugar, descrição, item da nota ou categoria" autocomplete="off" enterkeyhint="search" value="${esc(opts.busca)}" aria-label="Buscar nos lançamentos">` +
+        '<p class="sub ff-dica">Procura no lugar, na descrição, nos itens das notas e na categoria.</p>' : '') +
+      `<div id="ff-chips">${corpo()}</div>` +
       '<p class="erro" id="ff-erro"></p>' +
       (opts.nota ? `<p class="sub ext-nota">${esc(opts.nota)}</p>` : '') +
       '<div class="botoes"><button class="botao" type="button" id="ff-limpar">Limpar</button><button class="botao primario" type="button" id="ff-pronto">Pronto</button></div></div></div>',
@@ -1365,7 +1379,8 @@
         redesenhar();
       }
     });
-    $('ff-limpar').onclick = () => { fecharDialogo(); opts.aoAplicar({ periodo: 0, de: '', ate: '', tipos: [] }); };
+    $('ff-limpar').onclick = () => { fecharDialogo(); opts.aoAplicar(Object.assign({ periodo: 0, de: '', ate: '', tipos: [] }, temBusca ? { busca: '' } : {})); };
+    if (temBusca) $('ff-busca').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('ff-pronto').click(); } });
     $('ff-pronto').onclick = () => {
       if (R.periodo === 'pers') {
         const de = txt.de.trim() ? U().lerDataDigitada(txt.de) : '';
@@ -1375,8 +1390,9 @@
         R.de = de; R.ate = ate;
         if (de && ate && de > ate) { R.de = ate; R.ate = de; }
       } else { R.de = ''; R.ate = ''; }
+      const busca = temBusca ? $('ff-busca').value.replace(/\s+/g, ' ').trim() : undefined;
       fecharDialogo();
-      opts.aoAplicar({ periodo: R.periodo, de: R.de, ate: R.ate, tipos: R.tipos.slice() });
+      opts.aoAplicar(Object.assign({ periodo: R.periodo, de: R.de, ate: R.ate, tipos: R.tipos.slice() }, temBusca ? { busca } : {}));
     };
   }
 
@@ -1385,14 +1401,18 @@
     return itens.filter(x => (!desde || x.quando >= desde) && (!ate || x.quando <= ate) && (!EXT.tipos.length || EXT.tipos.includes(x.fonte)));
   }
   function desenharFiltrosExtrato() {
-    $('ext-filtros').innerHTML = botaoFiltrarHtml(EXT, 'data-ext="abrir"');
+    $('ext-filtros').innerHTML = botaoFiltrarHtml(Object.assign({ busca: BUSCA.texto.trim() }, EXT), 'data-ext="abrir"');
     $('ext-aviso').innerHTML = avisoFiltroHtml(EXT, EXT_TIPOS, 'dias', 'data-ext="limpar"');
+    // v20: a busca fica dentro do Filtrar; enquanto houver uma busca, ela aparece aqui (com o ✕ para limpar)
+    const q = BUSCA.texto.trim();
+    trocarHtml($('ext-buscando'), q ? `<div class="busca-ativa"><button type="button" class="txt" data-ext="abrir">🔎 ${esc(q)}</button>` +
+      '<button type="button" class="x" data-ext="busca-limpar" aria-label="Limpar a busca">✕</button></div>' : '');
   }
   function abrirFiltroExtrato() {
     folhaFiltro({
-      titulo: 'Filtrar', estado: EXT, periodos: EXT_PERIODOS, tipos: EXT_TIPOS,
+      titulo: 'Filtrar', estado: EXT, periodos: EXT_PERIODOS, tipos: EXT_TIPOS, busca: BUSCA.texto, // v20: a busca entra aqui
       nota: 'Veículos: todos os gastos dos veículos (abastecimentos, manutenções e despesas). Grupos: o que você pagou nos grupos.',
-      aoAplicar: (F) => { Object.assign(EXT, F); renderInicio(); }
+      aoAplicar: (F) => { BUSCA.texto = F.busca != null ? F.busca : BUSCA.texto; delete F.busca; Object.assign(EXT, F); window.scrollTo(0, 0); renderInicio(); }
     });
   }
 
@@ -1413,6 +1433,7 @@
   }
   // v19: a busca da tela Lançamentos (lugar, descrição, itens das notas, o que foi falado e o endereço)
   const BUSCA = { texto: '', relogio: null };
+  const VISTA = { v: 'lista' }; // v20: 'lista' ou 'cal' (fica guardado no celular)
   const normBusca = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   function buscarNoExtrato(itens, termo) {
     const q = normBusca(termo).trim();
@@ -1577,6 +1598,22 @@
       trocarHtml($('totais'), `<div><small${f}>Hoje${filtrando ? ' (filtrado)' : ''}</small> <b>${brl(Math.round(hojeExt * 100) / 100)}</b></div>` +
         `<div><small${f}>Total lançado${filtrando ? ' (filtrado)' : ''}</small> <b>${brl(Math.round(totalExt * 100) / 100)}</b></div>`);
       desenharFiltrosExtrato();
+      // v20: Lista | Calendário
+      const vistaCal = VISTA.v === 'cal';
+      $('cal').classList.toggle('oculto', !vistaCal);
+      $('lista').classList.toggle('oculto', vistaCal);
+      document.querySelectorAll('#ext-vista [data-vista]').forEach((b) => { const on = b.dataset.vista === VISTA.v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+      if (vistaCal) {
+        await Calendario.desenhar($('cal'), {
+          lancs: itensExt.filter(x => x.fonte === 'lancamentos').map(x => x.l), todos: lancs, porLanc, cartao,
+          semLancamentos: !!(EXT.tipos.length && !EXT.tipos.includes('lancamentos')), buscando,
+          abrir: (id) => abrirLancamento(id),
+          revisar: (lista) => { if (lista.length === 1) abrirLancamento(lista[0].id); else abrirListaRevisar(); },
+          lancarDia: (ms) => lancar('texto', { dia: ms }),
+          aoMudar: () => renderInicio()
+        });
+        if (minha !== montagemInicio) return;
+      }
       montarExtrato(itens, itensExt, porLanc);
     }
     await renderAlertas(lancs, perfil, minha);
@@ -1799,12 +1836,13 @@
 
   // V10: o cartão da tela inicial abre a tela Lançamentos; lá, o "+" mostra Lançar por voz, por foto e por texto.
   // Depois de salvar, o "voltar" leva para a tela de onde a pessoa veio.
-  const LANCAR = { voz: () => abrirVoz(), foto: () => abrirFoto(), arquivo: () => abrirArquivo(), texto: () => abrirNovoTexto() }; // v18: arquivo
-  function lancar(tipo) { if (LANCAR[tipo]) LANCAR[tipo](); }
+  const LANCAR = { voz: () => abrirVoz(), foto: () => abrirFoto(), arquivo: () => abrirArquivo(), texto: (o) => abrirNovoTexto(o) }; // v18: arquivo
+  function lancar(tipo, opts) { if (LANCAR[tipo]) LANCAR[tipo](opts || {}); } // v20: opts.dia (o "＋ Lançar neste dia" do calendário)
   $('tela-lancamentos').addEventListener('click', (e) => { // V15: filtro do extrato
     const b = e.target.closest('[data-ext]');
     if (!b) return;
     if (b.dataset.ext === 'limpar') { Object.assign(EXT, { periodo: 0, de: '', ate: '', tipos: [] }); renderInicio(); return; }
+    if (b.dataset.ext === 'busca-limpar') { BUSCA.texto = ''; renderInicio(); return; } // v20
     abrirFiltroExtrato();
   });
   $('lc-mais').addEventListener('click', async () => {
@@ -1819,12 +1857,16 @@
     if (tipo) quandoHistoricoPronto(() => lancar(tipo));
   });
   $('btn-lancamentos').addEventListener('click', () => exibirLancamentos());
-  // v19: a busca (espera a pessoa parar de digitar)
-  $('ext-busca').addEventListener('input', () => {
-    clearTimeout(BUSCA.relogio);
-    BUSCA.relogio = setTimeout(() => { BUSCA.texto = $('ext-busca').value; window.scrollTo(0, 0); renderInicio(); }, 250);
+  // v20: Lista | Calendário (o app lembra a escolha)
+  $('ext-vista').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-vista]');
+    if (!b || VISTA.v === b.dataset.vista) return;
+    VISTA.v = b.dataset.vista;
+    if (VISTA.v === 'cal') Calendario.voltarParaHoje();
+    try { await Banco.gravarConfig('vistaExtrato', VISTA.v); } catch (er) { /* fica só nesta vez */ }
+    window.scrollTo(0, 0);
+    renderInicio();
   });
-  $('ext-busca').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('ext-busca').blur(); } });
   $('btn-veiculos').addEventListener('click', () => Veiculos.abrirLista());
   $('btn-grupos').addEventListener('click', () => Grupos.abrirLista());
   $('btn-radar').addEventListener('click', () => Radar.abrir()); // V15
@@ -1913,8 +1955,17 @@
   // ------------------------------------------------------------------
   const Form = { modo: 'novo', l: null, fotosNovas: [], removerIds: [], gps: null, alterado: false, token: null };
 
-  async function abrirNovoTexto() {
-    const agora = Date.now();
+  async function abrirNovoTexto(opts = {}) {
+    let agora = Date.now();
+    // v20: "＋ Lançar neste dia" (calendário): a data é a do dia escolhido; num dia que não é hoje, sem o GPS
+    // (a pessoa provavelmente não está onde o gasto aconteceu)
+    let diaEscolhido = null;
+    if (opts.dia) {
+      const d = new Date(opts.dia);
+      const h = new Date();
+      if (d.toDateString() !== h.toDateString()) { diaEscolhido = d; agora = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12, 0).getTime(); }
+    }
+    Form.diaEscolhido = diaEscolhido;
     Form.modo = 'novo';
     Form.repetidoOk = false; // v19
     Form.l = {
@@ -1930,7 +1981,7 @@
     await preencherForm();
     mostrarTela('form');
     Rascunho.comecar(rascunhoForm()); // v17
-    capturarGpsForm(Form.token);
+    if (!diaEscolhido) capturarGpsForm(Form.token);
   }
 
   // a localização é registrada sem aparecer na tela
@@ -2002,6 +2053,10 @@
     $('form-titulo').textContent = Form.modo === 'novo' ? 'Novo lançamento' : Form.modo === 'revisar' ? 'Revisar lançamento' : 'Editar lançamento';
     $('f-data').value = paraInputLocal(l.dataHora);
     mostrarData(); // v18: 06/12/2026 12:38
+    // v20: veio do "＋ Lançar neste dia" do calendário
+    const dEsc = Form.modo === 'novo' && Form.diaEscolhido;
+    $('f-dia-aviso').classList.toggle('oculto', !dEsc);
+    if (dEsc) $('f-dia-aviso').innerHTML = `📅 Lançando no dia <b>${String(dEsc.getDate()).padStart(2, '0')}/${String(dEsc.getMonth() + 1).padStart(2, '0')}</b> (escolhido no calendário). Dá para mudar a data aqui embaixo.`;
     $('f-desc').value = l.descricao || '';
     $('f-valor').value = l.valorTotal != null ? valorParaCampo(l.valorTotal) : '';
     Form.totalAuto = l.valorTotal == null; // V11: total vazio = acompanha a soma dos itens até a pessoa digitar outro
@@ -3251,6 +3306,7 @@
     return Math.max(1, Math.round(bytes / 1024)) + ' KB';
   }
   $('cfg-lugares').onclick = () => Lugares.ir('lugares', {}); // V12
+  $('cfg-contas-fixas').onclick = () => ContasFixas.ir(); // v20
   // v19: o espaço usado no celular (por tipo, já enviado, esperando o envio e o app inteiro)
   const TIPOS_ESPACO = [
     { tipo: 'foto', ic: '📷', nome: 'Fotos', cor: '#2f6fb0', um: '1 foto', varios: '# fotos', desc: 'notas, comprovantes e veículos' },
@@ -4003,6 +4059,7 @@
     try { await guardarCodigoDoLink(); } catch (e) { /* segue */ }
     try { await limparArquivosAntigos(); } catch (e) { /* não impede o uso */ }
     $('ini-versao').textContent = 'v' + VERSAO_DO_APP;
+    try { VISTA.v = (await Banco.lerConfig('vistaExtrato', 'lista')) === 'cal' ? 'cal' : 'lista'; } catch (e) { /* lista */ }
     Melhorias.colocarIcones(); // ícone discreto do pedido de correção ou melhoria (V6)
     prefCameraSistema = !!(await Banco.lerConfig('cameraSistema', false));
     const perfil = await Perfil.obter();

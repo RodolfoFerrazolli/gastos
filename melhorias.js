@@ -94,7 +94,10 @@ const Melhorias = (() => {
     78: 'Fotos do veículo (tiradas no cadastro, pela Galeria)', // v17
     79: 'Lançar por arquivo', // v18
     80: 'Relatório dos lançamentos (Excel ou PDF)', // v19
-    81: 'Limpar dados (escolher o que apagar)' // v19
+    81: 'Limpar dados (escolher o que apagar)', // v19
+    82: 'Lançamentos - Calendário', // v20
+    83: 'Contas fixas', // v20
+    84: 'Conta fixa (nova ou editar)' // v20
   };
   const LISTA = { manutencao: 20, seguro: 23, ipva: 26, licenciamento: 28, multa: 30, outros: 32, galeria: 34 };
   const ITEM = { abastecimento: 19, manutencao: 21, seguro: 24, ipva: 27, licenciamento: 29, multa: 31, outros: 33, galeria: 35 };
@@ -118,6 +121,7 @@ const Melhorias = (() => {
     else if (document.querySelector('.aviso-pedido.feliz')) num = 60; // V10
     else if (document.querySelector('.aviso-pedido.triste')) num = 61;
     else if (document.querySelector('.folha-mais') && App().telaAtual() === 'lancamentos') num = 56;
+    else if (document.querySelector('.dialogo.cf-dialogo')) num = 84; // v20
     else if (document.querySelector('.dialogo.rel-lanc')) num = 80; // v19
     else if (document.querySelector('.dialogo.limpar-dados')) num = 81; // v19
     else if (document.querySelector('.dialogo.exportar')) num = 46; // V8
@@ -143,6 +147,8 @@ const Melhorias = (() => {
       else if (tela === 'ver') num = ({ lanc: 57, reg: 58, gdesp: 59, fotosVeiculo: 78 })[(App().dadosTela() || {}).tipo] || 57; // V10 (v17: fotos do veículo)
       else if (tela === 'radar') num = document.querySelector('#rdr-abas [data-rd-aba="combustivel"].ativa') ? 67 : 66; // V16
       else if (tela === 'v-pneus' && $('rp-a-salvar')) num = 77; // V16
+      else if (tela === 'lancamentos' && visivel('cal')) num = 82; // v20
+      else if (tela === 'contas-fixas') num = 83; // v20
       else num = TELAS_SIMPLES[tela] || 0;
     }
     return { num, nome: CATALOGO[num] || App().telaAtual() || 'tela' };

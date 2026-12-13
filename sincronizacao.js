@@ -872,6 +872,8 @@ const Sync = (() => {
       if (typeof Lugares !== 'undefined') await item(() => Lugares.sincronizar({ enviar: !somenteBaixar }), resumo, 'lugares');
       // R) Radar de Preços (V15): os itens que a pessoa juntou vão e voltam para os outros celulares da conta
       if (typeof Radar !== 'undefined') await item(() => Radar.sincronizar({ enviar: !somenteBaixar }), resumo, 'radar');
+      // C) v20: contas fixas (aparecem no calendário) vão e voltam para os outros celulares da conta
+      if (typeof ContasFixas !== 'undefined') await item(() => ContasFixas.sincronizar({ enviar: !somenteBaixar }), resumo, 'contas fixas');
 
       // 6) novidades do servidor (histórico da conta, outros celulares, IA, administrador, endereços, listas)
       const desde = (await Banco.lerConfig('desde', 0)) || 0;
