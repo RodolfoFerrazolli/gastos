@@ -43,6 +43,14 @@
   // Histórico das versões (o mais novo primeiro). Aparece em Configurações > "O que há de novo"
   // e abre sozinho uma vez depois de cada atualização.
   const NOVIDADES = [
+    { titulo: 'Versão 22', itens: [
+      '🔧 <b>Revisão geral:</b> o app foi testado em celulares lentos, telas pequenas e grandes, com a <b>letra grande</b> do Android, tablet e computador. O que estava apertado ou cortado foi arrumado.',
+      '📅 <b>Calendário:</b> o número do dia não fica mais em cima do valor, e valores de 10 mil para cima aparecem como "12 mil".',
+      '📱 Com a letra grande ou tela pequena, os valores (Hoje, Total lançado, totais do calendário, dos grupos e do período) não quebram mais no meio: quando não cabem lado a lado, ficam um embaixo do outro, sem a tela andar para o lado.',
+      '👆 Botões pequenos ficaram mais fáceis de tocar: Revisar e Ano do calendário, estrelas das localizações, ✕ das fotos, atalhos de período e os grupos do relatório.',
+      '📝 Um texto comprido sem espaço (um link na observação, por exemplo) não alarga mais a tela do lançamento. E o texto embaixo do título de cada tela agora usa até 2 linhas (antes era cortado com "…" logo na primeira).',
+      '🔙 Depois de sair da conta e entrar de novo, o "voltar" leva para a tela inicial (antes podia voltar para as Configurações).'
+    ] },
     { titulo: 'Versão 21', itens: [
       '📅 <b>Calendário com tudo:</b> os gastos dos veículos e dos grupos também aparecem no calendário (os mesmos da Lista), com ou sem filtro. O abastecimento ganha o ⛽ no dia.',
       '👆 Tocar num dia do calendário só troca o dia: a tela não rola mais sozinha.',
@@ -803,6 +811,9 @@
     // contas antigas: o WhatsApp passa a ser obrigatório (para o "Esqueci minha senha")
     if (p && p.token && p.precisaWhatsapp && navigator.onLine && Api.urlConfigurada()) { abrirTelaWhatsapp(); return; }
     mostrarTela('inicio', { empilhar: false });
+    // v22: a tela inicial é a base do histórico. Se a entrada atual ainda era de outra tela (ex.: saiu da conta nas
+    // Configurações e entrou de novo, ou o app recarregou), ela vira a base; senão o "voltar" de Lançamentos ia para as Configurações.
+    quandoHistoricoPronto(() => { try { if (telaAtual === 'inicio' && history.state && history.state.tela && history.state.tela !== 'inicio') history.replaceState(null, ''); } catch (e) { /* segue */ } });
     await renderInicio();
     talvezVoltarParaLista(); // v18
   }

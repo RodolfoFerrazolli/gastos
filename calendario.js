@@ -18,6 +18,7 @@ const Calendario = (() => {
 
   function curto(v) {
     if (v >= 1000000) return (v / 1000000).toFixed(1).replace('.', ',') + ' mi';
+    if (v >= 9950) return Math.round(v / 1000) + ' mil'; // v22: "12 mil" (o "12,3 mil" não cabia no quadradinho do dia)
     if (v >= 1000) return (v / 1000).toFixed(1).replace('.', ',').replace(',0', '') + ' mil';
     return String(Math.round(v));
   }

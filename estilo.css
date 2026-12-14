@@ -1799,3 +1799,49 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
 .dlg-conf .verde { color: #1f7a45; }
 /* campo "Localização" do lançamento */
 #f-local { margin-bottom: 4px; }
+
+/* ===== v22: telas em celulares pequenos, com a letra grande do Android, tablet e computador ===== */
+/* calendário: o número do dia fica no alto (o botão centralizava o número e o valor encostava nele) */
+.cal-d { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; }
+.cal-d .n { line-height: 1.3; }
+/* números que não podem quebrar no meio ("R$ 4.363,0" / "0"): com pouco espaço, as caixas descem uma embaixo da outra */
+.numeros { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.8em), 1fr)); }
+.numeros b { white-space: nowrap; }
+.cal-res { grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.2em), 1fr)); }
+.g-resumo .linha3 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.4em), 1fr)); }
+.g-resumo .linha3:not(.um) b { white-space: nowrap; }
+/* De / Até: a data inteira aparece (com pouco espaço, um embaixo do outro) */
+.periodo { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.4em), 1fr)); }
+/* botões pequenos demais para o dedo: a mesma aparência, com mais área de toque */
+.cal-rev .ver { padding: 8px 2px 8px 10px; margin: -6px 0; }
+.cal-ano { padding: 6px 12px; }
+.exp-atalhos button { padding: 6px 12px; }
+.ordem-btn { padding: 6px 12px; }
+button.grupo-topo { padding-top: 8px; padding-bottom: 8px; margin-top: -8px; margin-bottom: -8px; } /* mais área de toque, mesmo tamanho na tela */
+.grupo.aberto button.grupo-topo { margin-bottom: -4px; }
+/* quando o nome e o valor não cabem na mesma linha, o valor desce inteiro (com a setinha), sem quebrar o nome */
+.grupo-topo { flex-wrap: wrap; column-gap: 8px; row-gap: 2px; }
+.grupo-topo > span:last-child { margin-left: auto; white-space: nowrap; }
+.lugar .estrela { min-width: 36px; min-height: 36px; padding: 0 6px; }
+.pm-foto .x { width: 30px; height: 30px; }
+.link-pequeno { padding: 9px 0; }
+.inst .depois, .lemb .depois { padding: 9px 12px; }
+/* textos sem espaço muito compridos (nome da loja, endereço, link) não alargam a tela de ver */
+.ver-cab .t, .ver-cab .s, .ver-lin > b, .ver-lin > span:only-child, .ver-item > div, .ver-mapa .tx b, .nota-sep span { overflow-wrap: anywhere; min-width: 0; }
+/* ver: com pouco espaço, o valor desce para baixo da descrição (antes a descrição ficava espremida numa coluna) */
+.ver-cab { flex-wrap: wrap; }
+.ver-cab > div:first-child { flex: 1 1 11em; min-width: 0; }
+.ver-cab .v { margin-left: auto; }
+/* relatório: os dois modelos (Completo / Personalizado) cabem; com pouco espaço, um embaixo do outro */
+/* relatório: os cartões Completo e Personalizado ficam lado a lado quando cabem sem quebrar a palavra; senão, um embaixo do outro */
+.rel-modelos { display: flex; flex-wrap: wrap; }
+.rel-modelo { flex: 1 1 10em; }
+/* abastecimento: o combustível e o "Tanque cheio" descem um embaixo do outro quando não cabem */
+.linha-combustivel { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 6px; }
+.linha-combustivel > select { flex: 1 1 10.5em; min-width: 0; }
+.linha-combustivel > label.marcar { flex: none; }
+/* o texto embaixo do título da tela usa até 2 linhas (antes era cortado com "…" na primeira) */
+.topo-sub { white-space: normal; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+@media (orientation: landscape) and (max-height: 540px) { .topo-sub { display: none; } }
+/* nome comprido no lançamento: quebra com hífen ("Supermer-cado") quando não cabe */
+.ver-lin > b, .ver-cab .t { -webkit-hyphens: auto; hyphens: auto; }

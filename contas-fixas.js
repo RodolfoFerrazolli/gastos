@@ -117,8 +117,8 @@ const ContasFixas = (() => {
       '<div class="botoes">' + (novo ? '' : '<button class="botao perigo" type="button" id="cf-excluir">Excluir</button>') +
       '<button class="botao" type="button" id="cf-cancelar">Cancelar</button><button class="botao primario" type="button" id="cf-salvar">Salvar</button></div></div></div>',
     () => { /* só fecha */ });
-    App().preencherSelect($('cf-cat'), L.categorias, c.categoria, 'Escolha a categoria');
-    App().preencherSelect($('cf-meio'), L.meios, c.meioPagamento, 'Escolha a forma de pagamento');
+    App().preencherSelect($('cf-cat'), L.categorias, c.categoria, 'Escolha');
+    App().preencherSelect($('cf-meio'), L.meios, c.meioPagamento, 'Escolha');
     if (novo) setTimeout(() => { const el = $('cf-nome'); if (el) el.focus(); }, 80);
     $('cf-cancelar').onclick = () => App().fecharDialogo();
     if (!novo) {
