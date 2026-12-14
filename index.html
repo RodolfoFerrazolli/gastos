@@ -252,7 +252,9 @@
 
       <label for="f-estab">Estabelecimento <small>(opcional)</small></label>
       <input id="f-estab" placeholder="Ex.: Restaurante Monte Sinai">
-      <div id="f-lugares"></div>
+      <!-- v21: a localização (tocar abre "Qual localização?") -->
+      <label for="f-local">Localização</label>
+      <button type="button" class="campo-posto vazio" id="f-local"></button>
 
       <div class="arq-lista oculto" id="f-docs"></div>
       <label>Fotos da nota ou comprovante</label>
@@ -366,10 +368,10 @@
       </div>
       <p class="dica">O app envia tudo sozinho quando o celular estiver no Wi-Fi.</p>
 
-      <h3>Lugares</h3>
-      <button class="botao" id="cfg-lugares" type="button">📍 Meus lugares</button>
+      <h3>Localizações</h3>
+      <button class="botao" id="cfg-lugares" type="button">📍 Minhas localizações</button>
       <button class="botao" id="cfg-contas-fixas" type="button">📌 Contas fixas</button>
-      <p class="dica">Os postos, oficinas e outros lugares que você já usou. Dá para marcar os favoritos ⭐, corrigir o nome e marcar o lugar no mapa.</p>
+      <p class="dica">Os postos, oficinas e outras localizações que você já usou. Dá para marcar os favoritos ⭐, corrigir o nome e marcar no mapa.</p>
 
       <h3>Câmera</h3>
       <label class="marcar"><input type="checkbox" id="cfg-camera-sistema"> Usar a câmera do próprio celular</label>
@@ -643,7 +645,7 @@
   <section id="tela-lugares" class="tela oculto">
     <header class="topo">
       <button class="botao-icone" id="lg-voltar" aria-label="Voltar">←</button>
-      <div class="topo-textos"><div class="topo-titulo">Meus lugares</div><div class="topo-sub">Os lugares que você já usou</div></div>
+      <div class="topo-textos"><div class="topo-titulo">Minhas localizações</div><div class="topo-sub">As que você já usou ou cadastrou</div></div>
       <span></span>
     </header>
     <div id="lg-corpo"></div>
@@ -651,7 +653,7 @@
   <section id="tela-lugar" class="tela oculto">
     <header class="topo">
       <button class="botao-icone" id="lu-voltar" aria-label="Voltar">←</button>
-      <div class="topo-textos"><div class="topo-titulo">Lugar</div><div class="topo-sub" id="lu-sub"></div></div>
+      <div class="topo-textos"><div class="topo-titulo">Localização</div><div class="topo-sub" id="lu-sub"></div></div>
       <span></span>
     </header>
     <div class="conteudo">
@@ -668,9 +670,9 @@
       <div class="apelidos oculto" id="lu-apelidos"></div>
       <div class="rodape-form"><button class="botao primario grande" type="button" id="lu-salvar">Salvar</button></div>
       <div class="lu-acoes">
-        <button class="botao" type="button" id="lu-juntar">🔗 Juntar com outro lugar</button>
-        <p class="dica">Use quando o mesmo lugar aparece duas vezes na lista.</p>
-        <button class="botao perigo" type="button" id="lu-excluir">🗑️ Excluir este lugar</button>
+        <button class="botao" type="button" id="lu-juntar">🔗 Juntar com outra localização</button>
+        <p class="dica">Use quando a mesma localização aparece duas vezes na lista.</p>
+        <button class="botao perigo" type="button" id="lu-excluir">🗑️ Excluir esta localização</button>
       </div>
     </div>
   </section>

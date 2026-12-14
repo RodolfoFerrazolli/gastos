@@ -1787,3 +1787,15 @@ mark { background: #fff1a8; color: inherit; border-radius: 3px; padding: 0 1px; 
   .ano-g { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   #tela-inicio > :not(.topo), #tela-ver > :not(.topo), #tela-radar > :not(.topo), #tela-lugares > :not(.topo) { max-width: 820px; margin-left: auto; margin-right: auto; }
 }
+
+/* ===== v21 ===== */
+/* conferência da bomba: confirmar o aviso (o ⚠️ vira ✓) e desfazer */
+.conf-confirmar { margin-top: 10px; width: 100%; border: 1.5px solid #1f7a45; color: #1f7a45; background: #f1faf4; font-weight: 800; }
+.conf-confirmar:active { background: #dff2e6; }
+.conf-desfazer { display: inline-block; margin-top: 4px; padding: 2px 0; border: 0; background: none; font: inherit; font-size: 13px; color: #2f6fb0; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.dlg-conf h2 { margin: 0 0 8px; font-size: 19px; color: var(--azul); }
+.dlg-conf p { line-height: 1.45; }
+.dlg-conf ul { margin: 6px 0 4px; padding-left: 20px; line-height: 1.5; color: #34495e; font-size: 14.5px; }
+.dlg-conf .verde { color: #1f7a45; }
+/* campo "Localização" do lançamento */
+#f-local { margin-bottom: 4px; }

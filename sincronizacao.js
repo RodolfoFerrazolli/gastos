@@ -39,7 +39,8 @@ const Sync = (() => {
     'tanqueCheio', 'precoLitro', 'litros', 'seguradora', 'apolice', 'validade', 'local', 'lat', 'lng', 'status', 'fonte',
     'qrNota', 'observacao', 'alteradoEm',
     'desconto', 'itens', // V11: desconto do abastecimento (o "valor" é o valor pago) e itens da manutenção
-    'pneus', 'cnpj']; // V12: pneus trocados na manutenção; CNPJ do posto ou da oficina
+    'pneus', 'cnpj', // V12: pneus trocados na manutenção; CNPJ do posto ou da oficina
+    'conferido']; // v21: os avisos da conferência da bomba que a pessoa confirmou ("litros", "tanque")
   const CAMPOS_REGISTRO_SERVIDOR = ['qtdFotos', 'participante', 'alteradoPor', 'meu'];
 
   function conexao() {

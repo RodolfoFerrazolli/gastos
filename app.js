@@ -43,6 +43,14 @@
   // Histórico das versões (o mais novo primeiro). Aparece em Configurações > "O que há de novo"
   // e abre sozinho uma vez depois de cada atualização.
   const NOVIDADES = [
+    { titulo: 'Versão 21', itens: [
+      '📅 <b>Calendário com tudo:</b> os gastos dos veículos e dos grupos também aparecem no calendário (os mesmos da Lista), com ou sem filtro. O abastecimento ganha o ⛽ no dia.',
+      '👆 Tocar num dia do calendário só troca o dia: a tela não rola mais sozinha.',
+      '📆 Entrando em Lançamentos, o calendário abre sempre em <b>hoje</b>. Voltando de um lançamento, continua no mesmo dia e na mesma parte da tela.',
+      '📍 <b>Localização no lançamento:</b> campo novo depois do Estabelecimento (também ao revisar e editar). Tocar abre "Qual localização?", com <b>Cadastrar nova localização</b> e <b>Gerenciar localizações</b>, igual ao posto nos Veículos.',
+      '📍 Configurações › <b>Minhas localizações</b> (antes "Meus lugares").',
+      '⛽ <b>Conferência da bomba:</b> nos avisos "Litros demais para o km rodado" e "Não cabe no tanque", o botão <b>✓ Está certo, confirmar</b>: o ⚠️ vira ✓ verde e o 🔍 Conferir sai da lista.'
+    ] },
     { titulo: 'Versão 20', itens: [
       '📅 <b>Calendário:</b> na tela Lançamentos, o botão <b>Lista | Calendário</b>. Cada dia mostra o total gasto (azul mais forte = dia mais caro). Troque de mês pelas setas ou arrastando para o lado; o <b>📆 Ano</b> mostra os 12 meses. O app lembra a sua escolha.',
       '👆 Toque num dia para ver os lançamentos dele. Num dia que passou, o <b>＋ Lançar neste dia</b> já abre com a data certa (sem pegar a localização).',
@@ -759,7 +767,7 @@
     // v18: voltando de "Gerenciar" (Meus lugares) para o formulário aberto: ele continua como estava
     if (destino && destino.tela === 'form' && Form.l && Form.token) {
       mostrarTela('form', { empilhar: false, dados: destino.dados || null });
-      renderLugaresForm();
+      renderLocalForm(); // v21
       Rascunho.comecar(rascunhoForm());
       return;
     }
@@ -1558,7 +1566,7 @@
     const doGrupo = await Grupos.paraInicio();
     if (minha !== montagemInicio) return;
     const itens = lancs.map(l => ({ quando: l.dataHora || 0, valor: l.valorTotal, l, fonte: 'lancamentos' }))
-      .concat(doVeiculo.map(g => ({ quando: g.quando, valor: g.valor, html: g.html, resumo: g.resumo, comHora: g.comHora, fonte: 'veiculos' })))
+      .concat(doVeiculo.map(g => ({ quando: g.quando, valor: g.valor, html: g.html, resumo: g.resumo, comHora: g.comHora, fonte: 'veiculos', tipo: g.tipo, status: g.status })))
       .concat(doGrupo.map(g => ({ quando: g.quando, valor: g.valor, html: g.html, resumo: g.resumo, comHora: g.comHora, fonte: 'grupos' })))
       .sort((a, b) => b.quando - a.quando);
 
@@ -1605,10 +1613,15 @@
       document.querySelectorAll('#ext-vista [data-vista]').forEach((b) => { const on = b.dataset.vista === VISTA.v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
       if (vistaCal) {
         await Calendario.desenhar($('cal'), {
-          lancs: itensExt.filter(x => x.fonte === 'lancamentos').map(x => x.l), todos: lancs, porLanc, cartao,
+          // v21: tudo o que está na Lista (lançamentos, gastos dos veículos e dos grupos), já com o filtro
+          itens: itensExt, todos: lancs, porLanc, cartao, tocarCartao: tocarItemExtrato,
           semLancamentos: !!(EXT.tipos.length && !EXT.tipos.includes('lancamentos')), buscando,
-          abrir: (id) => abrirLancamento(id),
-          revisar: (lista) => { if (lista.length === 1) abrirLancamento(lista[0].id); else abrirListaRevisar(); },
+          nRevisar: lancs.filter(l => l.status === 'revisar' || l.status === 'erro_ia').length + (await Veiculos.paraRevisar()).length,
+          revisar: async (lista, n) => {
+            if (n === 1 && lista.length === 1) { abrirLancamento(lista[0].id); return; }
+            if (n === 1) { const r = (await Veiculos.paraRevisar())[0]; if (r) { Veiculos.abrirRegistro(r.id); return; } }
+            abrirListaRevisar();
+          },
           lancarDia: (ms) => lancar('texto', { dia: ms }),
           aoMudar: () => renderInicio()
         });
@@ -1700,16 +1713,19 @@
     $('sync-contador').classList.add('oculto');
   }
 
-  $('lista').addEventListener('click', (e) => {
+  /** v21: tocar num item do extrato (na Lista e no Calendário): lançamento, gasto do veículo ou despesa/acerto de grupo. */
+  function tocarItemExtrato(e) {
     const aviso = e.target.closest('[data-aviso]');
-    if (aviso) { Veiculos.explicarAviso(aviso.dataset.aviso, aviso.dataset.id); return; } // ⚠️ de um gasto do veículo
+    if (aviso) { Veiculos.explicarAviso(aviso.dataset.aviso, aviso.dataset.id); return true; } // ⚠️ de um gasto do veículo
     const g = e.target.closest('[data-registro]');
-    if (g) { Veiculos.abrirRegistro(g.dataset.registro); return; } // gasto do veículo: abre direto (V6)
+    if (g) { Veiculos.abrirRegistro(g.dataset.registro); return true; } // gasto do veículo: abre direto (V6)
     const gd = e.target.closest('[data-gdesp],[data-gpag]');
-    if (gd) { Grupos.abrirDoLancamento(gd); return; } // despesa ou acerto de um grupo (V9)
+    if (gd) { Grupos.abrirDoLancamento(gd); return true; } // despesa ou acerto de um grupo (V9)
     const c = e.target.closest('.cartao');
-    if (c) abrirLancamento(c.dataset.id);
-  });
+    if (c && c.dataset.id) { abrirLancamento(c.dataset.id); return true; }
+    return false;
+  }
+  $('lista').addEventListener('click', (e) => { tocarItemExtrato(e); });
 
   $('alertas').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-acao]');
@@ -1856,7 +1872,7 @@
     if (tipo === 'relatorio') { quandoHistoricoPronto(() => RelLanc.abrir()); return; }
     if (tipo) quandoHistoricoPronto(() => lancar(tipo));
   });
-  $('btn-lancamentos').addEventListener('click', () => exibirLancamentos());
+  $('btn-lancamentos').addEventListener('click', () => { Calendario.voltarParaHoje(); exibirLancamentos(); }); // v21: entrando, o calendário abre em hoje
   // v20: Lista | Calendário (o app lembra a escolha)
   $('ext-vista').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-vista]');
@@ -1984,45 +2000,272 @@
     if (!diaEscolhido) capturarGpsForm(Form.token);
   }
 
-  // a localização é registrada sem aparecer na tela
+  // v21: a localização aparece no campo "Localização" (o GPS de agora, a localização conhecida ou a da nota)
   function capturarGpsForm(token) {
-    obterLocalizacao().then(pos => { if (Form.token === token) { Form.gps = pos; renderLugaresForm(); } });
+    Form.buscandoGps = true;
+    renderLocalForm();
+    obterLocalizacao().then((pos) => {
+      if (Form.token !== token) return;
+      Form.buscandoGps = false;
+      Form.gps = pos;
+      renderLocalForm();
+    });
   }
 
-  // ---- V12: os lugares da categoria escolhida (e "Você está no X", pelo GPS) ----
-  async function renderLugaresForm() {
-    const caixa = $('f-lugares');
-    if (!caixa || telaAtual !== 'form' && Form.l == null) return;
-    const cat = $('f-cat').value;
-    if (!cat) { caixa.innerHTML = ''; return; }
-    const k = cat === 'Combustível' ? 'posto' : cat;
-    const lista = await Lugares.daCategoria(k);
+  // ------------------------------------------------------------------
+  //  v21: o campo "Localização" do lançamento (o mesmo esquema do posto nos Veículos):
+  //  tocar abre "Qual localização?" (as localizações da pessoa), "Cadastrar nova localização" e "Gerenciar localizações".
+  //  Escolhida uma localização, o Estabelecimento recebe o nome dela e o lançamento fica com o ponto dela.
+  // ------------------------------------------------------------------
+  const catLugarDoForm = () => { const c = $('f-cat').value; return c === 'Combustível' ? 'posto' : (c || ''); };
+  /** A localização (da pessoa) com o nome do Estabelecimento: a da categoria; senão, de qualquer categoria. */
+  async function lugarDoForm() {
     const estab = $('f-estab').value.trim();
-    const marcado = estab ? (lista.find(g => Lugares._normalizar(g.nome) === Lugares._normalizar(estab)) || {}).id : '';
-    const det = Form.modo === 'novo' && Form.gps ? await Lugares.perto(Form.gps, k) : null;
-    const info = Lugares.infoCat(k);
-    caixa.innerHTML = Lugares.chipsHtml({ lista, marcado, detectado: det && (!estab || det.g.id === marcado) ? det : null,
-      rotulo: `Seus lugares de ${k === 'posto' ? 'Combustível' : info.nome}` });
-    // v18: "⚙️ Gerenciar" (mudar, juntar ou excluir os lugares desta categoria)
-    const chips = caixa.querySelector('.chips-lugares');
-    if (chips) chips.insertAdjacentHTML('beforeend', `<button class="chip-lugar gerenciar" type="button" data-gerenciar="${esc(k)}">⚙️ Gerenciar</button>`);
-    if (det && !estab && Form.modo === 'novo') { $('f-estab').value = det.g.nome; Form.lugarId = det.g.id; renderLugaresForm(); }
+    if (!estab) return null;
+    const cat = catLugarDoForm();
+    let cands = cat ? await Lugares.doNome(estab, cat) : [];
+    if (!cands.length) cands = await Lugares.doNome(estab, null);
+    if (!cands.length) return null;
+    const escolhido = cands.find(g => g.id === Form.lugarId);
+    if (escolhido) return escolhido;
+    const ref = Lugares.temPonto(Form.gps) ? Form.gps : (Form.l && Lugares.temPonto(Form.l) ? Form.l : null);
+    if (cands.length > 1 && ref) {
+      const perto = cands.filter(g => Lugares.temPonto(g)).sort((a, b) => Lugares.distancia(ref, a) - Lugares.distancia(ref, b))[0];
+      if (perto) return perto;
+    }
+    // mais de uma com esse nome e nada para decidir: a pessoa escolhe (no campo, ou o app pergunta "Qual …?" ao salvar)
+    if (cands.length > 1 && cands.filter(g => Lugares.temPonto(g)).length > 1) { Form.ambiguo = cands.length; return null; }
+    return cands[0];
   }
-  $('f-cat').addEventListener('change', () => renderLugaresForm());
-  $('f-estab').addEventListener('change', () => renderLugaresForm());
-  $('f-lugares').addEventListener('click', async (e) => {
-    const ger = e.target.closest('[data-gerenciar]');
-    if (ger) { Lugares.ir('lugares', { cat: ger.dataset.gerenciar }); return; } // v18
-    const b = e.target.closest('[data-lugar]');
-    if (!b) return;
-    const g = await Lugares.porId(b.dataset.lugar);
+  const textoCoord = (p) => `${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}`;
+  /** O endereço do GPS de agora (o servidor procura; sem internet fica a coordenada). */
+  async function enderecoDoGps(token) {
+    const p = Form.gps;
+    if (!Lugares.temPonto(p) || Form.gpsEndereco !== undefined || !navigator.onLine || !Api.urlConfigurada()) return;
+    Form.gpsEndereco = null;
+    try {
+      const r = await Api.chamar('endereco', { lat: p.lat, lng: p.lng }, { tempoMs: 8000 });
+      if (Form.token === token && Form.gps === p) { Form.gpsEndereco = (r && r.endereco) || ''; renderLocalForm(); }
+    } catch (e) { /* fica a coordenada */ }
+  }
+  async function renderLocalForm() {
+    const b = $('f-local');
+    if (!b || !Form.l || (telaAtual !== 'form' && Form.l == null)) return;
+    const token = Form.token;
+    const l = Form.l;
+    const estab = $('f-estab').value.trim();
+    // o GPS reconheceu uma localização da pessoa (só no lançamento novo, com o Estabelecimento vazio): já vem escolhida
+    if (Form.modo === 'novo' && Lugares.temPonto(Form.gps) && !estab && !Form.localEscolhido && !Form.jaDetectou) {
+      Form.jaDetectou = true; // só uma vez (se a pessoa apagar o Estabelecimento, não volta sozinho)
+      const det = await Lugares.perto(Form.gps, catLugarDoForm() || null);
+      if (Form.token !== token) return;
+      if (det && !$('f-estab').value.trim()) {
+        Form.detectado = det;
+        escolherLocalForm(det.g, false);
+        return;
+      }
+    }
+    Form.ambiguo = 0;
+    let g = await lugarDoForm();
+    if (Form.token !== token) return;
+    // revisando/editando: o lançamento já tem o ponto dele e a localização com esse nome fica longe: mostra o do lançamento
+    if (g && Form.modo !== 'novo' && !Form.localEscolhido && Lugares.temPonto(l) && (!Lugares.temPonto(g) || Lugares.distancia(l, g) > 300)) g = null;
+    Form.lugarId = g ? g.id : null;
+    let ic = '📍';
+    let titulo;
+    let linha = '';
+    let classe = '';
+    if (g) {
+      ic = Lugares.infoCat(g.categoria).ic;
+      titulo = g.nome;
+      classe = 'conhecido';
+      if (Form.cadastradoAgora === 'gps' && Form.cadastradoId === g.id) linha = '📍 Cadastrada agora, com o GPS (da próxima vez já vem escolhida)';
+      else if (Form.cadastradoAgora === 'mapa' && Form.cadastradoId === g.id) linha = '🗺️ Cadastrada agora, com o mapa (da próxima vez já vem escolhida)';
+      else if (Form.detectado && Form.detectado.g.id === g.id) linha = ['📍 Você está aqui', Lugares.textoDistancia(Form.detectado.d), g.endereco].filter(Boolean).join(' · ');
+      else if (Lugares.temPonto(g)) linha = g.endereco || (g.pontoAprendido ? '📍 aprendida pelo GPS dos seus lançamentos' : '📍 marcada no mapa');
+      else { linha = 'Ainda não marcada no mapa: dá para marcar depois, em Configurações › Minhas localizações'; classe = 'sem-local'; }
+    } else if (Form.ambiguo && estab) {
+      titulo = estab;
+      linha = `Você tem ${Form.ambiguo} localizações com esse nome: toque e escolha a certa.`;
+      classe = 'coord';
+    } else if (Form.modo === 'novo' && Lugares.temPonto(Form.gps)) {
+      titulo = Form.gpsEndereco || textoCoord(Form.gps);
+      linha = 'Onde você está agora (GPS). Nenhuma localização sua aqui: toque para escolher.';
+      classe = 'coord';
+      enderecoDoGps(token);
+    } else if (Form.modo !== 'novo' && (Lugares.temPonto(l) || l.endereco)) {
+      titulo = l.endereco || textoCoord(l);
+      const de = l.enderecoDe || '';
+      linha = de === 'mapa' ? '🗺️ Marcada no mapa. Toque para trocar.'
+        : /nota|sefaz|ia|xml/i.test(de) || ((l.origem === 'foto' || l.origem === 'arquivo') && l.endereco && de !== 'gps') ? '🧾 Endereço da nota. Toque para trocar.'
+          : 'Pelo GPS, na hora em que você lançou. Se não foi aqui, toque e escolha a localização certa.';
+      classe = 'coord';
+    } else {
+      titulo = Form.modo === 'novo' && Form.buscandoGps ? 'Buscando a localização…' : 'Toque para escolher a localização';
+      classe = 'vazio';
+    }
+    b.className = 'campo-posto' + (classe ? ' ' + classe : '');
+    b.innerHTML = `<span class="cp-ic" aria-hidden="true">${ic}</span><span class="cp-tx"><b>${esc(titulo)}</b>${linha ? `<small>${esc(linha)}</small>` : ''}</span>` +
+      '<span class="cp-seta" aria-hidden="true">▾</span>';
+  }
+  /** Escolheu (ou o GPS reconheceu) uma localização: o nome vai para o Estabelecimento. */
+  async function escolherLocalForm(g, pelaPessoa) {
     if (!g) return;
     $('f-estab').value = g.nome;
-    Form.alterado = true;
     Form.lugarId = g.id;
-    renderLugaresForm();
-    if (Form.modo === 'novo') { const pos = await Lugares.talvezGuardarPonto(g); if (pos) Form.gps = pos; }
-  });
+    if (pelaPessoa) { Form.localEscolhido = true; Form.alterado = true; if (!Form.detectado || Form.detectado.g.id !== g.id) Form.detectado = null; }
+    // a categoria ainda vazia: vem a da localização
+    if (!$('f-cat').value) {
+      const c = g.categoria === 'posto' ? 'Combustível' : g.categoria;
+      if ([...$('f-cat').options].some(o => o.value === c)) $('f-cat').value = c;
+    }
+    renderLocalForm();
+  }
+  async function abrirFolhaLocal() {
+    if (!Form.l) return;
+    const token = Form.token;
+    const lista = await Lugares.indice();
+    if (Form.token !== token) return;
+    const ordem = (a, b) => (b.fav - a.fav) || (b.qtd - a.qtd) || String(b.ultima).localeCompare(String(a.ultima)) || a.nome.localeCompare(b.nome);
+    // os postos e as oficinas (dos veículos) só aparecem num lançamento de Combustível (aí os postos vêm primeiro)
+    const catF = catLugarDoForm();
+    const todos = lista.filter(g => (g.categoria !== 'posto' || catF === 'posto') && g.categoria !== 'oficina')
+      .sort((a, b) => (catF === 'posto' ? (b.categoria === 'posto') - (a.categoria === 'posto') : 0) || ordem(a, b));
+    const atual = await lugarDoForm();
+    const marcado = atual ? atual.id : '';
+    const aqui = Lugares.temPonto(Form.gps) ? Form.gps : null;
+    const linha = (g) => {
+      const info = Lugares.infoCat(g.categoria);
+      const l1 = Lugares.temPonto(g)
+        ? `<small>${esc([g.endereco, aqui ? Lugares.textoDistancia(Lugares.distancia(aqui, g)) : ''].filter(Boolean).join(' · ') || (g.pontoAprendido ? '📍 aprendida pelo GPS' : '📍 marcada no mapa'))}</small>`
+        : `<small class="sem">⚠️ ainda não marcada no mapa${g.endereco ? ' · ' + esc(g.endereco) : ''}</small>`;
+      const l2 = g.qtd ? `<small>${g.qtd === 1 ? '1 ' + info.um + ' · em ' + Lugares.dataBR(g.ultima) : g.qtd + ' ' + info.varios + ' · o último em ' + Lugares.dataBR(g.ultima)}</small>`
+        : '<small>cadastrada por você</small>';
+      return `<button type="button" class="pf-lin${g.id === marcado ? ' marcado' : ''}" data-local-folha="${esc(g.id)}"${Form.modo === 'novo' && !Lugares.temPonto(g) ? ' data-pergunta="1"' : ''}>` +
+        `<span class="pf-ic" aria-hidden="true">${g.fav ? '⭐' : info.ic}</span><span class="pf-tx"><b>${esc(g.nome)}</b>${l1}${l2}</span>` +
+        (g.id === marcado ? '<span class="pf-ok" aria-hidden="true">✓</span>' : '') + '</button>';
+    };
+    const favs = todos.filter(g => g.fav);
+    const outros = todos.filter(g => !g.fav);
+    abrirDialogo('<div class="fundo-dialogo folha-fundo"><div class="dialogo g-folha posto-folha local-folha" role="dialog" aria-label="Qual localização?">' +
+      '<div class="puxador"></div><h3>Qual localização?</h3><p class="sub">As suas localizações: as que você já usou ou cadastrou.</p>' +
+      (favs.length ? '<div class="pf-sec">⭐ Favoritas</div>' + favs.map(linha).join('') : '') +
+      (outros.length ? '<div class="pf-sec">Outras localizações que você já usou</div>' + outros.map(linha).join('') : '') +
+      (!todos.length ? '<p class="dica" style="margin:10px 2px 0">Nenhuma ainda. Cadastre a primeira.</p>' : '') +
+      '<div class="pf-acoes"><button class="botao" type="button" id="lf-cadastrar">✏️ Cadastrar nova localização</button>' +
+      '<button class="botao pf-gerenciar" type="button" id="lf-gerenciar"><span>⚙️ Gerenciar localizações</span><small>mudar, juntar ou excluir</small></button></div></div></div>',
+    () => { /* só fecha */ }, { fora: true });
+    const caixa = $('dialogo');
+    caixa.querySelectorAll('[data-local-folha]').forEach((el) => {
+      el.onclick = async () => {
+        const id = el.dataset.localFolha;
+        fecharDialogo({ passar: !!el.dataset.pergunta });
+        if (Form.token !== token) return;
+        const g = await Lugares.porId(id);
+        if (!g) return;
+        await escolherLocalForm(g, true);
+        // sem o ponto no mapa: "Você está no X agora?" (guarda pelo GPS)
+        if (Form.modo === 'novo' && !Lugares.temPonto(g)) {
+          const pos = await Lugares.talvezGuardarPonto(g);
+          if (pos && Form.token === token) { Form.gps = pos; renderLocalForm(); }
+        }
+      };
+    });
+    $('lf-cadastrar').onclick = () => { fecharDialogo({ passar: true }); if (Form.token === token) cadastrarLocalNovo(); };
+    $('lf-gerenciar').onclick = () => { fecharDialogo(); quandoHistoricoPronto(() => Lugares.ir('lugares', catLugarDoForm() ? { cat: catLugarDoForm() } : {})); };
+  }
+  /** "Cadastrar nova localização": nome, categoria e com GPS, com Mapa ou sem marcar no mapa. */
+  async function cadastrarLocalNovo() {
+    const token = Form.token;
+    const L = await listas();
+    const catForm = $('f-cat').value || '';
+    const cats = L.categorias.slice();
+    const op = (k, ic, t, sub, cls) => `<button class="botao cad-op${cls ? ' ' + cls : ''}" type="button" data-cad="${k}"><b>${ic} ${t}</b><small>${sub}</small></button>`;
+    abrirDialogo('<div class="fundo-dialogo"><div class="dialogo" role="dialog" aria-label="Cadastrar nova localização">' +
+      '<h2>Cadastrar nova localização</h2><label for="cl-nome">Nome da localização</label>' +
+      `<input id="cl-nome" autocomplete="off" autocapitalize="words" maxlength="80" placeholder="Ex.: Mercado do Bairro" value="${esc(Form.lugarId ? '' : $('f-estab').value.trim())}">` +
+      '<label for="cl-cat">Categoria</label><select id="cl-cat">' +
+      cats.map(c => `<option value="${esc(c)}"${c === (catForm || 'Outros') ? ' selected' : ''}>${esc(c)}</option>`).join('') + '</select>' +
+      '<p class="erro" id="cl-erro"></p><div class="botoes coluna">' +
+      op('gps', '📍', 'Cadastrar com GPS', 'usa onde o celular está agora (esteja lá)', 'primario') +
+      op('mapa', '🗺️', 'Cadastrar com Mapa', 'você marca no mapa onde fica') +
+      op('sem', '📝', 'Cadastrar sem marcar no mapa', 'só o nome; dá para marcar depois') +
+      '<button class="botao" type="button" data-cad="voltar">Voltar</button></div></div></div>', () => { /* só fecha */ });
+    const erro = (t) => { const e = $('cl-erro'); if (e) e.textContent = t; };
+    setTimeout(() => { const c = $('cl-nome'); if (c && !c.value) c.focus(); }, 60);
+    const INFO = { k: 'loc', singular: 'localização', feminino: true };
+    $('dialogo').querySelectorAll('[data-cad]').forEach((btn) => {
+      btn.onclick = async () => {
+        const k = btn.dataset.cad;
+        if (k === 'voltar') { fecharDialogo(); return; }
+        const nome = ($('cl-nome').value || '').replace(/\s+/g, ' ').trim();
+        if (nome.length < 2) { erro('Escreva o nome.'); $('cl-nome').focus(); return; }
+        const catEsc = $('cl-cat').value || 'Outros';
+        const cat = catEsc === 'Combustível' ? 'posto' : catEsc;
+        const base = { id: '', nome, categoria: cat, endereco: '', lat: null, lng: null, cnpj: '', favorito: null, nomes: [], guardado: false };
+        const conferir = async (endereco, ponto) => {
+          const r = await Lugares.checarNovo({ nome, cat, endereco, ponto });
+          if (!r) return 'cadastrar';
+          const resp = await Lugares.perguntarDuplicado(r, nome, INFO);
+          if (resp === 'usar') { if (Form.token === token) escolherLocalForm(r.igual || r.parecido, true); return 'usou'; }
+          return resp === 'cadastrar' ? 'cadastrar' : 'voltou';
+        };
+        const usar = async (id, como) => {
+          if (Form.token !== token) return;
+          const g = await Lugares.porId(id);
+          if (!g) return;
+          Form.cadastradoAgora = como;
+          Form.cadastradoId = g.id;
+          Form.detectado = null;
+          if (!$('f-cat').value && [...$('f-cat').options].some(o => o.value === catEsc)) $('f-cat').value = catEsc;
+          await escolherLocalForm(g, true);
+          toastSalvo(como === 'sem' ? 'Cadastrada (sem marcar no mapa)' : 'Cadastrada');
+          agendarSync(1500);
+        };
+        if (k === 'sem') {
+          fecharDialogo();
+          if (await conferir('', null) !== 'cadastrar') return;
+          const x = await Lugares.guardar(base, { pontoManual: false });
+          await usar(x.id, 'sem');
+          return;
+        }
+        if (k === 'gps') {
+          const botoes = $('dialogo').querySelectorAll('[data-cad]');
+          botoes.forEach(x => { x.disabled = true; });
+          btn.querySelector('small').textContent = 'buscando a localização…';
+          erro('');
+          const pos = await obterLocalizacao(15000);
+          if (!$('cl-nome')) return; // a janela fechou
+          if (!pos) {
+            botoes.forEach(x => { x.disabled = false; });
+            btn.querySelector('small').textContent = 'usa onde o celular está agora (esteja lá)';
+            erro('Não foi possível pegar a localização. Confira se o GPS está ligado e se o app pode usá-lo, ou use o Mapa.');
+            return;
+          }
+          let endereco = '';
+          try { endereco = (await Api.chamar('endereco', { lat: pos.lat, lng: pos.lng }, { tempoMs: 8000 })).endereco || ''; } catch (e) { /* sem endereço */ }
+          fecharDialogo();
+          if (await conferir(endereco, pos) !== 'cadastrar') return;
+          const x = await Lugares.guardar(base, { lat: pos.lat, lng: pos.lng, pontoManual: true, endereco });
+          await usar(x.id, 'gps');
+          return;
+        }
+        if (k === 'mapa') {
+          fecharDialogo({ passar: true });
+          const ponto = Lugares.temPonto(Form.gps) ? Form.gps : Lugares.temPonto(Form.l) ? Form.l : null;
+          const p = await Lugares.escolherNoMapa({ titulo: 'Onde fica?', sub: nome, botao: 'Cadastrar aqui', lat: ponto && ponto.lat, lng: ponto && ponto.lng,
+            dica: 'Arraste o mapa até o alfinete ficar em cima do lugar, ou toque nele. Dá para aumentar com dois dedos.' });
+          if (!p) return;
+          if (await conferir(p.endereco || '', p) !== 'cadastrar') return;
+          const x = await Lugares.guardar(base, { lat: p.lat, lng: p.lng, pontoManual: true, endereco: p.endereco || '' });
+          await usar(x.id, 'mapa');
+        }
+      };
+    });
+  }
+  $('f-cat').addEventListener('change', () => renderLocalForm());
+  $('f-estab').addEventListener('change', () => { Form.detectado = null; renderLocalForm(); });
+  $('f-local').addEventListener('click', () => abrirFolhaLocal());
 
   /** V10: lançamento confirmado abre para ver (o lápis edita); o que precisa de revisão abre direto no formulário. */
   async function abrirLancamento(id) {
@@ -2082,7 +2325,13 @@
     marcarFaltandoLanc(); // V11
     await renderFotosForm();
     Form.lugarId = null;
-    renderLugaresForm(); // V12
+    Form.localEscolhido = false; // v21
+    Form.jaDetectou = false;
+    Form.detectado = null;
+    Form.cadastradoAgora = '';
+    Form.gpsEndereco = undefined;
+    Form.buscandoGps = false;
+    renderLocalForm(); // v21
     $('form-salvar').textContent = Form.modo === 'revisar' ? 'Confirmar' : 'Salvar';
     $('form-excluir').classList.toggle('oculto', Form.modo === 'novo');
   }
@@ -2450,8 +2699,20 @@
     }
     if (Form.modo === 'revisar' || (aguardandoIA && completo)) l.status = 'confirmado';
     if (Form.modo === 'novo' && Form.gps) Object.assign(l, Form.gps);
+    // v21: a localização escolhida no campo "Localização" (ou reconhecida pelo GPS) vale: o ponto e o endereço dela
+    const gLocal = l.estabelecimento ? await lugarDoForm() : null;
+    const usarLocal = gLocal && Lugares.temPonto(gLocal) && (Form.localEscolhido || Form.modo === 'novo' || !Lugares.temPonto(l));
+    if (usarLocal) {
+      Object.assign(l, { lat: gLocal.lat, lng: gLocal.lng, precisao: null });
+      let end = gLocal.endereco || '';
+      if (!end && Form.localEscolhido) { // sem o endereço guardado: o servidor procura; sem internet, fica a coordenada
+        try { if (navigator.onLine && Api.urlConfigurada()) end = (await Api.chamar('endereco', { lat: gLocal.lat, lng: gLocal.lng }, { tempoMs: 6000 })).endereco || ''; } catch (e) { /* sem endereço */ }
+        if (!end) end = '📍 ' + textoCoord(gLocal);
+      }
+      if (end) Object.assign(l, { endereco: end, enderecoDe: 'mapa', enderecoMapa: end });
+    }
     // V12: o lugar pelo nome (o app aprende: um lugar só com esse nome usa o ponto dele; mais de um, pergunta qual)
-    if (l.estabelecimento && (Form.modo === 'novo' || l.lat == null) && l.origem !== 'foto' && l.origem !== 'arquivo') {
+    if (!usarLocal && l.estabelecimento && (Form.modo === 'novo' || l.lat == null) && l.origem !== 'foto' && l.origem !== 'arquivo') {
       const p = await Lugares.pontoPeloNome(l.estabelecimento, Lugares.catDeLanc(l), l.lat != null ? { lat: l.lat, lng: l.lng } : null);
       if (p === false) return; // voltou na pergunta: continua no formulário
       if (p) {
@@ -3034,7 +3295,7 @@
           nFotos ? plural(nFotos, '1 foto', '# fotos') : ''].filter(Boolean).join(' · ');
         return {
           tipo: 'lanc', titulo: Form.modo === 'novo' ? 'Lançamento não salvo' : 'Alteração não salva', icone: '🧾', detalhe, alvo: { loja: 'lancamentos', id: l.id },
-          dados: { modo: Form.modo, l, removerIds: Form.removerIds.slice(), gps: Form.gps || null, lugarId: Form.lugarId || null, totalAuto: !!Form.totalAuto },
+          dados: { modo: Form.modo, l, removerIds: Form.removerIds.slice(), gps: Form.gps || null, lugarId: Form.lugarId || null, localEscolhido: !!Form.localEscolhido, totalAuto: !!Form.totalAuto },
           arquivos: Form.fotosNovas.map(f => ({ id: f.id, tipo: 'foto', blob: f.blob, qr: f.qr || '' }))
         };
       }
@@ -3081,6 +3342,8 @@
     Form.token = novoId();
     await preencherForm();
     Form.lugarId = d.lugarId || null;
+    Form.localEscolhido = !!d.localEscolhido; // v21
+    Form.jaDetectou = true;
     Form.totalAuto = !!d.totalAuto;
     atualizarSoma(false);
     Form.alterado = true;
@@ -3935,6 +4198,7 @@
     }
   }
   aoSegurar($('lista'), '.cartao[data-id], [data-registro], [data-gdesp]', segurarItem);
+  aoSegurar($('cal'), '.cartao[data-id], [data-registro], [data-gdesp]', segurarItem); // v21: no calendário também
   aoSegurar($('vx-lista'), '[data-registro]', segurarItem);
   aoSegurar($('vl-lista'), '[data-registro]', segurarItem);
   aoSegurar($('gx-corpo'), '[data-despesa]', segurarItem);
@@ -3947,6 +4211,10 @@
     if (e.target.closest('#ver-corrigir-local')) { corrigirLocalLanc(); return; } // V12
     if (e.target.closest('#ver-marcar-local')) { Veiculos.marcarLocalDoRegistro(Ver.dados && Ver.dados.id); return; } // V12
     if (e.target.closest('#ver-foi-pago')) { Grupos.foiPago(Ver.dados && Ver.dados.id); return; } // V13
+    const cOk = e.target.closest('[data-conf-ok]'); // v21: confirmar o aviso da conferência da bomba
+    if (cOk) { Veiculos.confirmarConferencia(Ver.dados && Ver.dados.id, cOk.dataset.confOk); return; }
+    const cDes = e.target.closest('[data-conf-desfazer]');
+    if (cDes) { Veiculos.desfazerConferencia(Ver.dados && Ver.dados.id, cDes.dataset.confDesfazer); return; }
     const f = e.target.closest('[data-ver]');
     if (f) { const lista = f.closest('[id]'); abrirVisor(lista ? lista.id : 'ver-fotos', f.dataset.ver); }
   });

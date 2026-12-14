@@ -5,7 +5,7 @@
 //  - trocar de mês pelas setas ou arrastando para o lado; "📆 Ano" mostra os 12 meses;
 //  - tocar num dia: os lançamentos dele embaixo e "＋ Lançar neste dia";
 //  - marcas: bolinha laranja (para revisar) e ⛽ (abastecimento); as contas fixas aparecem tracejadas;
-//  - só os lançamentos (os gastos dos veículos e dos grupos ficam na Lista).
+//  - v21: tudo o que está na Lista (lançamentos, gastos dos veículos e dos grupos), com ou sem filtro.
 // =====================================================================
 const Calendario = (() => {
   const App = () => window.App;
@@ -38,8 +38,9 @@ const Calendario = (() => {
   }
 
   /**
-   * ctx: { lancs (os do extrato, já filtrados), todos (todos os lançamentos), porLanc, cartao(l, anexos), semLancamentos (o filtro tirou
-   *        os lançamentos), buscando, abrir(id), revisar(lista), lancarDia(ms) }
+   * ctx: { itens (os do extrato, já filtrados: { quando, valor, l | html, fonte, tipo, status }), todos (todos os lançamentos), porLanc,
+   *        cartao(l, anexos), tocarCartao(evento), semLancamentos (o filtro tirou os lançamentos: sem contas fixas), buscando, nRevisar,
+   *        revisar(lista), lancarDia(ms), aoMudar() }
    */
   async function desenhar(el, ctx) {
     S.el = el;
@@ -61,24 +62,26 @@ const Calendario = (() => {
     }
   }
 
-  function porDia(lancs, ano, mes) {
+  function porDia(itens, ano, mes) {
     const m = {};
-    lancs.forEach((l) => {
-      const d = new Date(l.dataHora || 0);
-      if (d.getFullYear() === ano && d.getMonth() === mes) (m[d.getDate()] = m[d.getDate()] || []).push(l);
+    itens.forEach((x) => {
+      const d = new Date(x.quando || 0);
+      if (d.getFullYear() === ano && d.getMonth() === mes) (m[d.getDate()] = m[d.getDate()] || []).push(x);
     });
     return m;
   }
-  const soma = (ls) => (ls || []).reduce((s, l) => s + (l.valorTotal != null ? Number(l.valorTotal) : 0), 0);
+  const soma = (ls) => (ls || []).reduce((s, x) => s + (x.valor != null ? Number(x.valor) : 0), 0);
+  const revisarItem = (x) => (x.l ? precisaRevisar(x.l) : x.status === 'revisar');
+  const combustivel = (x) => (x.l ? x.l.categoria === 'Combustível' : x.tipo === 'abastecimento');
 
   async function htmlMes() {
-    const { lancs, todos } = S.ctx;
+    const { itens, todos } = S.ctx;
     const ano = S.ano;
     const mes = S.mes;
     const nd = new Date(ano, mes + 1, 0).getDate();
     const ini = new Date(ano, mes, 1).getDay();
     const h = hoje0();
-    const dias = porDia(lancs, ano, mes);
+    const dias = porDia(itens, ano, mes);
     const tot = Array.from({ length: nd }, (_, i) => soma(dias[i + 1]));
     const max = Math.max(1, ...tot);
     const totMes = tot.reduce((a, b) => a + b, 0);
@@ -96,9 +99,10 @@ const Calendario = (() => {
     }
     S.prev = prev;
     let o = '';
-    const nRev = (todos || []).filter(precisaRevisar);
-    if (nRev.length) {
-      o += `<div class="cal-rev"><span class="pt"></span><span>${nRev.length > 1 ? `<b>${nRev.length} lançamentos</b> para revisar` : '<b>1 lançamento</b> para revisar'}</span>` +
+    // v21: os lançamentos e os abastecimentos para revisar (os mesmos da lista "Para revisar")
+    const nRev = S.ctx.nRevisar != null ? S.ctx.nRevisar : (todos || []).filter(precisaRevisar).length;
+    if (nRev) {
+      o += `<div class="cal-rev"><span class="pt"></span><span>${nRev > 1 ? `<b>${nRev} lançamentos</b> para revisar` : '<b>1 lançamento</b> para revisar'}</span>` +
         '<button type="button" class="ver" data-cal="revisar">Revisar</button></div>';
     }
     o += '<div class="cal-cab"><button type="button" class="seta" data-cal="ant" aria-label="Mês anterior">‹</button>' +
@@ -108,7 +112,6 @@ const Calendario = (() => {
     o += `<div class="cal-res"><div><small>Total do mês</small><b>${brl(totMes)}</b></div>` +
       `<div><small>Média por dia</small><b>${totMes && (passou || ehMesAtual) ? brl(totMes / nDiasMedia) : '—'}</b></div>` +
       `<div><small>Dia mais caro</small><b>${maior >= 0 ? doisDig(maior + 1) + '/' + doisDig(mes + 1) : '—'}</b>${maior >= 0 ? ` <small class="ib">${curto(tot[maior])}</small>` : ''}</div></div>`;
-    if (S.ctx.semLancamentos) o += '<div class="cal-aviso">O calendário mostra só os <b>lançamentos</b>. No Filtrar, marque “Lançamentos” ou “Tudo”.</div>';
     o += '<div class="cm-grade"><div class="cal-g cm-sem">' + ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map(x => `<span>${x}</span>`).join('') + '</div><div class="cal-g">';
     for (let i = 0; i < ini; i++) o += '<span class="cal-d vz"></span>';
     for (let d = 1; d <= nd; d++) {
@@ -116,8 +119,8 @@ const Calendario = (() => {
       const dt = new Date(ano, mes, d);
       const ls = dias[d] || [];
       const nivel = !v ? '' : v < max * 0.2 ? ' h1' : v < max * 0.45 ? ' h2' : v < max * 0.75 ? ' h3' : ' h4';
-      const rev = ls.some(precisaRevisar);
-      const comb = ls.some(l => l.categoria === 'Combustível');
+      const rev = ls.some(revisarItem);
+      const comb = ls.some(combustivel);
       const pv = prev[d];
       const cls = 'cal-d' + nivel + (dt > h ? ' fut' : '') + (dt.getTime() === h.getTime() ? ' hoje' : '') + (d === S.sel ? ' sel' : '') + (ls.length && !v ? ' sem-valor' : '');
       const marca = rev ? '<i class="rv" title="Para revisar"></i>' : comb ? '<i class="mk">⛽</i>' : pv && v ? '<i class="mk">📌</i>' : '';
@@ -140,12 +143,12 @@ const Calendario = (() => {
     const dt = new Date(S.ano, S.mes, d);
     const h = hoje0();
     const ehHoje = dt.getTime() === h.getTime();
-    const ls = (dias[d] || []).slice().sort((a, b) => (b.dataHora || 0) - (a.dataHora || 0));
+    const ls = (dias[d] || []).slice().sort((a, b) => (b.quando || 0) - (a.quando || 0));
     const pv = prev[d] || [];
     const t = soma(ls);
     let o = `<div class="cm-dia"><h3><span>${ehHoje ? 'Hoje, ' + SEMANA[dt.getDay()].toLowerCase() : SEMANA[dt.getDay()]} ${doisDig(d)}/${doisDig(S.mes + 1)}` +
       `<small>${ls.length ? (ls.length === 1 ? '1 lançamento' : ls.length + ' lançamentos') : 'nenhum lançamento'}</small></span><span>${ls.length ? brl(t) : ''}</span></h3>`;
-    o += `<div class="cal-lista">${ls.map(l => cartao(l, porLanc[l.id] || [])).join('')}</div>`;
+    o += `<div class="cal-lista">${ls.map(x => (x.l ? cartao(x.l, porLanc[x.l.id] || []) : x.html)).join('')}</div>`;
     pv.forEach((cf) => {
       o += `<div class="prev-card"><b>📌 Previsto: ${esc(cf.nome)}${cf.valor != null ? ' · ' + brl(Number(cf.valor)) : ''}</b>` +
         `<small>Conta fixa, todo dia ${cf.dia}. Ainda não foi lançada.</small>` +
@@ -160,19 +163,19 @@ const Calendario = (() => {
   }
 
   function htmlAno() {
-    const { lancs } = S.ctx;
+    const { itens } = S.ctx;
     const ano = S.anoVista;
     const h = hoje0();
     const porDiaAno = {};
     let totAno = 0;
     const totM = Array(12).fill(0);
-    lancs.forEach((l) => {
-      const d = new Date(l.dataHora || 0);
-      if (d.getFullYear() !== ano || l.valorTotal == null) return;
+    itens.forEach((x) => {
+      const d = new Date(x.quando || 0);
+      if (d.getFullYear() !== ano || x.valor == null) return;
       const k = d.getMonth() + '-' + d.getDate();
-      porDiaAno[k] = (porDiaAno[k] || 0) + Number(l.valorTotal);
-      totM[d.getMonth()] += Number(l.valorTotal);
-      totAno += Number(l.valorTotal);
+      porDiaAno[k] = (porDiaAno[k] || 0) + Number(x.valor);
+      totM[d.getMonth()] += Number(x.valor);
+      totAno += Number(x.valor);
     });
     const max = Math.max(1, ...Object.values(porDiaAno));
     const mesesMedia = ano === h.getFullYear() ? h.getMonth() + 1 : 12;
@@ -204,15 +207,15 @@ const Calendario = (() => {
     return o;
   }
 
+  const nRev0 = () => (S.ctx && S.ctx.nRevisar != null ? S.ctx.nRevisar : (S.ctx.todos || []).filter(precisaRevisar).length);
   function ligar(el) {
     S.ligado = true;
     el.addEventListener('click', async (e) => {
       const ctx = S.ctx;
       if (!ctx) return;
-      const card = e.target.closest('.cartao');
-      if (card) { ctx.abrir(card.dataset.id); return; }
+      if (ctx.tocarCartao && ctx.tocarCartao(e)) return; // v21: lançamento, gasto do veículo ou do grupo (igual à Lista)
       const dia = e.target.closest('[data-dia]');
-      if (dia) { S.sel = Number(dia.dataset.dia); await redesenhar(); const p = el.querySelector('.cm-dia'); if (p && p.getBoundingClientRect().top > window.innerHeight - 80) p.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+      if (dia) { S.sel = Number(dia.dataset.dia); await redesenhar(); return; } // v21: só troca o dia (a tela não rola sozinha)
       const mesB = e.target.closest('[data-mes]');
       if (mesB) {
         const m = Number(mesB.dataset.mes);
@@ -241,7 +244,7 @@ const Calendario = (() => {
         if (S.modo === 'ano') { S.anoVista += d; S.animar = d > 0 ? 'vem-dir' : 'vem-esq'; redesenhar(); } else mudarMes(d);
       } else if (a === 'ano') { S.modo = 'ano'; S.anoVista = S.ano; redesenhar(); }
       else if (a === 'mes') { S.modo = 'mes'; redesenhar(); }
-      else if (a === 'revisar') ctx.revisar((ctx.todos || []).filter(precisaRevisar));
+      else if (a === 'revisar') ctx.revisar((ctx.todos || []).filter(precisaRevisar), nRev0());
       else if (a === 'lancar' && S.sel) ctx.lancarDia(new Date(S.ano, S.mes, S.sel).getTime());
     });
     // arrastar para o lado troca o mês (ou o ano); para cima e para baixo continua rolando a tela

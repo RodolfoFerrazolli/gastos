@@ -689,10 +689,13 @@ const Veiculos = (() => {
     return lista;
   }
 
+  /** v21: os avisos que a pessoa conferiu e confirmou ("litros" = litros demais para o km rodado; "tanque" = não cabe no tanque). */
+  function conferidos(r) { return new Set(String((r && r.conferido) || '').split(',').map(x => x.trim()).filter(Boolean)); }
   function conferenciaBomba(r, v, regs) {
     const linhas = [];
     let conferir = false;
     let dica = '';
+    const ok = conferidos(r);
     if (!r || r.tipo !== 'abastecimento') return { linhas, conferir };
     const un = unidade(r.combustivel);
     const L = Number(r.litros);
@@ -707,9 +710,11 @@ const Veiculos = (() => {
     if (r.combustivel === 'GNV' || !(L > 0)) return { linhas, conferir };
     const cap = Number(v && v.tanque);
     if (cap > 0) {
-      if (L > cap * 1.1) {
+      if (L > cap * 1.1 && ok.has('tanque')) { // v21: a pessoa conferiu e confirmou
+        linhas.push({ st: 'ok', desfazer: 'tanque', html: `<b>Litros conferidos por você:</b> ${fmtNum(L, 1)} L, com o tanque do ${esc(v.modelo)} de ${fmtNum(cap, cap % 1 ? 1 : 0)} L.` });
+      } else if (L > cap * 1.1) {
         conferir = true;
-        linhas.push({ st: 'atencao', html: `<b>Não cabe no tanque:</b> ${fmtNum(L, 1)} L, e o tanque do ${esc(v.modelo)} é de ${fmtNum(cap, cap % 1 ? 1 : 0)} L.` });
+        linhas.push({ st: 'atencao', confirmar: 'tanque', html: `<b>Não cabe no tanque:</b> ${fmtNum(L, 1)} L, e o tanque do ${esc(v.modelo)} é de ${fmtNum(cap, cap % 1 ? 1 : 0)} L.` });
         dica = 'Confira o que a bomba marcou. Se estiver certo, pode ser “bomba baixa”: a bomba marca mais do que coloca.';
       } else if (L > cap) {
         linhas.push({ st: 'ok', html: `<b>Cabe no tanque:</b> ${fmtNum(L, 1)} L de ${fmtNum(cap, cap % 1 ? 1 : 0)} L (o tubo do bocal leva um pouco mais).` });
@@ -726,9 +731,12 @@ const Veiculos = (() => {
         const normal = mediana(outros);
         const esperado = este.km / normal;
         const desde = dataCurta(este.inicio.data).slice(0, 5);
-        if (este.litros > esperado * 1.25 && este.litros - esperado >= 5) {
+        if (este.litros > esperado * 1.25 && este.litros - esperado >= 5 && ok.has('litros')) { // v21: a pessoa confirmou que está certo
+          linhas.push({ st: 'ok', desfazer: 'litros', html: `<b>Litros conferidos por você.</b> Neste tanque o ${esc(v.modelo)} fez ${fmtNum(este.km / este.litros, 1)} km/L ` +
+            `(o normal dele é ${fmtNum(normal, 1)} km/L): o consumo caiu, mas está certo.` });
+        } else if (este.litros > esperado * 1.25 && este.litros - esperado >= 5) {
           conferir = true;
-          linhas.push({ st: 'atencao', html: `<b>Litros demais para o km rodado.</b> Desde o último tanque cheio (${desde}) o carro rodou ${fmtKm(este.km)}. ` +
+          linhas.push({ st: 'atencao', confirmar: 'litros', html: `<b>Litros demais para o km rodado.</b> Desde o último tanque cheio (${desde}) o carro rodou ${fmtKm(este.km)}. ` +
             `Com o consumo normal do ${esc(v.modelo)} (${fmtNum(normal, 1)} km/L), deviam caber uns <b>${fmtNum(esperado, 1)} L</b>, e ` +
             (este.n > 1 ? `foram abastecidos <b>${fmtNum(este.litros, 1)} L</b>` : `a bomba marcou <b>${fmtNum(este.litros, 1)} L</b>`) +
             ` (${fmtNum(este.litros - esperado, 1)} L a mais).` });
@@ -742,11 +750,49 @@ const Veiculos = (() => {
     return { linhas, conferir, dica };
   }
 
-  function conferenciaHtml(c) {
+  /** pode: a pessoa pode alterar este abastecimento (aparece o "✓ Está certo, confirmar" e o "Desfazer"). */
+  function conferenciaHtml(c, pode) {
     if (!c.linhas.length) return '';
+    const aConfirmar = c.linhas.filter(l => l.confirmar).map(l => l.confirmar);
     return '<div class="conferencia"><h4>🔍 Conferência da bomba</h4>' +
-      c.linhas.map(l => `<div class="conf-lin ${l.st}"><span class="st">${l.st === 'ok' ? '✓' : '⚠️'}</span><span>${l.html}</span></div>`).join('') +
-      (c.dica ? `<div class="conf-dica">${c.dica}</div>` : '') + '</div>';
+      c.linhas.map(l => `<div class="conf-lin ${l.st}"><span class="st">${l.st === 'ok' ? '✓' : '⚠️'}</span><span>${l.html}` +
+        (l.desfazer && pode ? `<br><button type="button" class="conf-desfazer" data-conf-desfazer="${l.desfazer}">Desfazer</button>` : '') + '</span></div>').join('') +
+      (c.dica ? `<div class="conf-dica">${c.dica}</div>` : '') +
+      (aConfirmar.length && pode ? `<button type="button" class="botao conf-confirmar" data-conf-ok="${aConfirmar.join(',')}">✓ Está certo, confirmar</button>` : '') + '</div>';
+  }
+  /** v21: "✓ Está certo, confirmar": o aviso vira ✓ verde e o 🔍 Conferir sai (fica gravado e vai para o servidor). */
+  async function confirmarConferencia(id, chaves) {
+    const r = id ? await Banco.obter('registros', id) : null;
+    if (!r) return;
+    const k = String(chaves || '').split(',').filter(Boolean);
+    const litros = k.includes('litros');
+    const html = '<div class="fundo-dialogo"><div class="dialogo dlg-conf" role="dialog"><h2>Os litros estão certos?</h2>' +
+      (litros ? '<p>Às vezes o consumo cai de verdade, por exemplo:</p><ul><li>o carro ficou muito tempo parado ligado, com o ar;</li><li>rebocou algo ou andou carregado;</li><li>pegou muito trânsito.</li></ul>'
+        : '<p>Confira o que a bomba marcou. Se estiver certo (ou se o tanque for maior do que o cadastrado), pode confirmar.</p>') +
+      '<p>Confirmando, o aviso vira <b class="verde">✓</b> e o <b>🔍 Conferir</b> sai da lista.</p>' +
+      '<div class="botoes"><button class="botao" id="dlg-nao" type="button">Voltar</button><button class="botao primario" id="dlg-sim" type="button">✓ Confirmar</button></div></div></div>';
+    const sim = await new Promise((fim) => {
+      App().abrirDialogo(html, () => fim(false));
+      $('dlg-nao').onclick = () => { App().fecharDialogo(); fim(false); };
+      $('dlg-sim').onclick = () => { App().fecharDialogo(); fim(true); };
+    });
+    if (!sim) return;
+    await mudarConferido(id, k, true);
+    toastSalvo('Confirmado');
+  }
+  async function desfazerConferencia(id, chave) { await mudarConferido(id, [chave], false); toast('O aviso voltou.'); }
+  async function mudarConferido(id, chaves, por) {
+    const atual = await Banco.obter('registros', id);
+    if (!atual) return;
+    const v = await veiculoAtivo(atual.veiculoId);
+    if (!v || !podeAlterar(atual, v)) return;
+    const ok = conferidos(atual);
+    chaves.forEach(c => (por ? ok.add(c) : ok.delete(c)));
+    Object.assign(atual, { conferido: Array.from(ok).sort().join(','), alteradoEm: Date.now(), sync: 'pendente' });
+    await Banco.gravar('registros', atual);
+    const y = window.scrollY;
+    await new Promise((fim) => App().quandoHistoricoPronto(async () => { await App().abrirVer({ tipo: 'reg', id }, false); window.scrollTo(0, y); fim(); }));
+    App().agendarSync(800);
   }
 
   /** Marca os abastecimentos que precisam de conferência (para o selo 🔍 nos cartões). */
@@ -1107,7 +1153,7 @@ const Veiculos = (() => {
       L('Pneus trocados', r.tipo === 'manutencao' ? Pneus.textoVer(r) : '') + // V12
       L('Pagamento', r.formaPagamento) + L('Lançado por', autorDe(r.participante) || (r.meu === false ? 'outra pessoa' : 'você')) + '</div>';
     corpo += itensVerHtml(r); // V11: itens da manutenção
-    if (r.tipo === 'abastecimento') corpo += conferenciaHtml(conferenciaBomba(r, v, await gastosDo(v.id))); // V12
+    if (r.tipo === 'abastecimento') corpo += conferenciaHtml(conferenciaBomba(r, v, await gastosDo(v.id)), podeAlterar(r, v)); // V12 (v21: confirmar)
     const coord = String(r.local || '').match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
     const lat = r.lat != null ? r.lat : (coord ? Number(coord[1]) : null);
     const lng = r.lng != null ? r.lng : (coord ? Number(coord[2]) : null);
@@ -1400,7 +1446,8 @@ const Veiculos = (() => {
       calc: { precoLitro: 'vazio', litros: 'vazio', valor: 'vazio' },
       // compartilhado: quem não lançou (e não é o dono do veículo) só vê (V5)
       somenteLeitura: modo !== 'novo' && !podeAlterar(r, v),
-      autor: ''
+      autor: '',
+      conf0: { litros: r.litros, km: r.hodometro, cheio: !!r.tanqueCheio } // v21: para saber se o que foi confirmado mudou
     };
     if (modo !== 'novo' && (!ehMeu(v) || r.meu === false || (await compartilhamentosDe(v.id)).length)) {
       VR.autor = r.meu === false ? primeiroNome(r.participante) || 'outra pessoa' : 'você';
@@ -2001,7 +2048,7 @@ const Veiculos = (() => {
       else if (VR.cadastradoAgora === 'mapa') linha = '🗺️ Cadastrado agora, com o mapa (da próxima vez já vem escolhido)';
       else if (VR.detectado && VR.detectado.g.id === g.id) linha = ['📍 Você está aqui', Lugares.textoDistancia(VR.detectado.d), g.endereco].filter(Boolean).join(' · ');
       else if (Lugares.temPonto(g)) linha = g.endereco || '📍 lugar marcado';
-      else { linha = 'Sem localização: dá para marcar no mapa depois, em Configurações › Meus lugares'; classe = 'sem-local'; }
+      else { linha = 'Ainda não marcado no mapa: dá para marcar depois, em Configurações › Minhas localizações'; classe = 'sem-local'; }
     } else if (nome) {
       titulo = nome;
       linha = Lugares.enderecoDoLocal(valor);
@@ -2638,6 +2685,8 @@ const Veiculos = (() => {
       r.tanqueCheio = $('vr-tanque').checked;
       r.precoLitro = daMascara($('vr-preco'));
       r.litros = daMascara($('vr-litros'));
+      // v21: mudou os litros, o hodômetro ou o tanque cheio: o que foi confirmado é conferido de novo
+      if (r.conferido && VR.conf0 && (Number(r.litros || 0) !== Number(VR.conf0.litros || 0) || Number(r.hodometro || 0) !== Number(VR.conf0.km || 0) || !!r.tanqueCheio !== VR.conf0.cheio)) r.conferido = '';
       r.calculado = ['precoLitro', 'litros', 'valor'].find(k => VR.calc[k] === 'calc') || ''; // fica só neste celular
       r.desconto = $('vr-desconto') && !$('vr-desc-bloco').classList.contains('oculto') ? daMascara($('vr-desconto')) : null; // V11
     }
@@ -3149,7 +3198,7 @@ const Veiculos = (() => {
       let quando = a ? new Date(a, m - 1, d, 12).getTime() : (r.criadoEm || 0);
       if (r.criadoEm && App().chaveDia(r.criadoEm) === r.data) quando = r.criadoEm;
       return { quando, valor: r.valor > 0 ? Number(r.valor) : null, html: cartaoGasto(r, arqs[r.id] || [], km.get(r.id), false, '', veiculos.get(r.veiculoId)),
-        resumo: resumoGasto(r, veiculos.get(r.veiculoId)), comHora: !!(r.criadoEm && App().chaveDia(r.criadoEm) === r.data) };
+        resumo: resumoGasto(r, veiculos.get(r.veiculoId)), comHora: !!(r.criadoEm && App().chaveDia(r.criadoEm) === r.data), tipo: r.tipo, status: r.status }; // v21: tipo e status (calendário)
     });
   }
   /** v19: os gastos dos veículos para o relatório da tela Lançamentos (os mesmos que entram no extrato). */
@@ -3449,6 +3498,7 @@ const Veiculos = (() => {
   return {
     ehTela, mostrar, podeSair, aoSincronizar, paraRevisar, registroAberto, voltarAoRegistro, // v18
     abrirLista, paraInicio, paraRelatorio, resumoInicio, tipoNaTela, explicarAviso, ir,
+    confirmarConferencia, desfazerConferencia, // v21
     // usados pelo relatório (relatorio.js, V7)
     _util: {
       veiculoAtivo, gastosDo, abrirCalendario, definirData,

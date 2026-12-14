@@ -75,8 +75,8 @@ const Melhorias = (() => {
     60: 'Pedido resolvido (aviso)',
     61: 'Pedido não vai ser feito (aviso)',
     62: 'Relatório: Pneus',
-    63: 'Meus lugares',
-    64: 'Lugar (editar)',
+    63: 'Minhas localizações',
+    64: 'Localização (editar)',
     65: 'Marcar o lugar no mapa',
     // V16: as telas que ainda não tinham número
     66: 'Radar de Preços: Produtos',
@@ -97,7 +97,9 @@ const Melhorias = (() => {
     81: 'Limpar dados (escolher o que apagar)', // v19
     82: 'Lançamentos - Calendário', // v20
     83: 'Contas fixas', // v20
-    84: 'Conta fixa (nova ou editar)' // v20
+    84: 'Conta fixa (nova ou editar)', // v20
+    85: 'Lançamento - Qual localização?', // v21
+    86: 'Cadastrar nova localização' // v21
   };
   const LISTA = { manutencao: 20, seguro: 23, ipva: 26, licenciamento: 28, multa: 30, outros: 32, galeria: 34 };
   const ITEM = { abastecimento: 19, manutencao: 21, seguro: 24, ipva: 27, licenciamento: 29, multa: 31, outros: 33, galeria: 35 };
@@ -122,6 +124,8 @@ const Melhorias = (() => {
     else if (document.querySelector('.aviso-pedido.triste')) num = 61;
     else if (document.querySelector('.folha-mais') && App().telaAtual() === 'lancamentos') num = 56;
     else if (document.querySelector('.dialogo.cf-dialogo')) num = 84; // v20
+    else if (document.querySelector('.dialogo.local-folha')) num = 85; // v21
+    else if (document.querySelector('#dialogo [aria-label="Cadastrar nova localização"]')) num = 86; // v21
     else if (document.querySelector('.dialogo.rel-lanc')) num = 80; // v19
     else if (document.querySelector('.dialogo.limpar-dados')) num = 81; // v19
     else if (document.querySelector('.dialogo.exportar')) num = 46; // V8

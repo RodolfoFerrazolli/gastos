@@ -318,10 +318,10 @@ const Lugares = (() => {
     const g = r.igual || r.parecido;
     const caixa = `<div class="dlg-lugar"><b>${g.fav ? '⭐ ' : ''}${esc(g.nome)}</b>${g.endereco ? `<small>${esc(g.endereco)}</small>` : '<small>sem endereço</small>'}</div>`;
     const tipo = info.singular.toLowerCase();
-    const artigo = info.k === 'oficina' ? 'a' : 'o';
+    const artigo = info.k === 'oficina' || info.feminino ? 'a' : 'o'; // v21: "localização" (feminino)
     if (r.igual) {
       return App().escolher(`<h2 class="aviso">⚠️ ${artigo === 'a' ? 'Essa' : 'Esse'} ${esc(tipo)} já existe</h2>${caixa}` +
-        '<p>Não dá para cadastrar outro lugar com o <b>mesmo nome</b> e o <b>mesmo endereço</b>.</p>', [
+        '<p>Não dá para cadastrar outra localização com o <b>mesmo nome</b> e o <b>mesmo endereço</b>.</p>', [
         { valor: null, texto: 'Voltar' },
         { valor: 'usar', texto: 'Usar ' + (artigo === 'a' ? 'essa' : 'esse'), classe: 'primario' }
       ], { html: true });
@@ -542,7 +542,7 @@ const Lugares = (() => {
       }).join('');
       App().abrirDialogo(`<div class="fundo-dialogo"><div class="dialogo" role="dialog"><h2>Qual ${esc(nome)}?</h2>` +
         `<p class="dica">Você já lançou ${opcoes.length === 2 ? 'dois' : opcoes.length} lugares com esse nome. Qual foi este?</p>${op}` +
-        '<label class="opcao-lugar"><input type="radio" name="ql" value="mapa"><span><b>🗺️ Outro lugar</b><small>marcar no mapa</small></span></label>' +
+        '<label class="opcao-lugar"><input type="radio" name="ql" value="mapa"><span><b>🗺️ Outra localização</b><small>marcar no mapa</small></span></label>' +
         '<label class="opcao-lugar"><input type="radio" name="ql" value="nao-sei"><span><b>Não sei</b><small>fica só o nome (o mapa procura pelo nome)</small></span></label>' +
         '<div class="botoes"><button class="botao" type="button" id="ql-voltar">Voltar</button><button class="botao primario" type="button" id="ql-ok">Salvar</button></div></div></div>',
       () => ok(null));
@@ -578,7 +578,7 @@ const Lugares = (() => {
     if (r === null) return false;
     if (r === 'nao-sei') return null;
     if (r === 'mapa') {
-      const m = await escolherNoMapa({ titulo: 'Marcar o lugar', sub: nome, lat: gps && gps.lat, lng: gps && gps.lng });
+      const m = await escolherNoMapa({ titulo: 'Marcar no mapa', sub: nome, lat: gps && gps.lat, lng: gps && gps.lng });
       return m ? { lat: m.lat, lng: m.lng, endereco: m.endereco, mapa: true } : false;
     }
     return { lat: r.lat, lng: r.lng, endereco: r.endereco };
@@ -606,9 +606,9 @@ const Lugares = (() => {
   /** O chip tocado é de um lugar sem ponto: "Você está no X agora?" (guarda o ponto pelo GPS). */
   async function talvezGuardarPonto(g) {
     if (!g || temPonto(g)) return null;
-    const r = await App().escolher(`Você está no ${g.nome} agora? Este lugar ainda não tem o lugar marcado. Se você estiver lá, o app guarda o lugar pelo GPS e, ` +
+    const r = await App().escolher(`Você está no ${g.nome} agora? Ele ainda não foi marcado no mapa. Se você estiver lá, o app guarda a localização pelo GPS e, ` +
       'da próxima vez, já reconhece sozinho.', [
-      { valor: 'sim', texto: '📍 Estou lá, guardar o lugar', classe: 'primario' },
+      { valor: 'sim', texto: '📍 Estou lá, guardar a localização', classe: 'primario' },
       { valor: 'nao', texto: 'Não estou lá agora' }
     ]);
     if (r !== 'sim') return null;
@@ -618,7 +618,7 @@ const Lugares = (() => {
     let endereco = '';
     try { endereco = (await Api.chamar('endereco', { lat: pos.lat, lng: pos.lng }, { tempoMs: 12000 })).endereco || ''; } catch (e) { /* sem endereço */ }
     await guardar(g, { lat: pos.lat, lng: pos.lng, pontoManual: true, endereco: g.endereco || endereco });
-    toast(`Lugar do ${g.nome} guardado 📍`);
+    toast(`Localização do ${g.nome} guardada 📍`);
     return pos;
   }
 
@@ -634,7 +634,7 @@ const Lugares = (() => {
     return false;
   }
   async function ir(tela, dados = {}) {
-    if (!(await preparar(tela, dados))) { toast('Este lugar não existe mais.'); return; }
+    if (!(await preparar(tela, dados))) { toast('Esta localização não existe mais.'); return; }
     App().mostrarTela(tela, { dados });
   }
   async function mostrar(tela, dados) {
@@ -643,7 +643,7 @@ const Lugares = (() => {
   }
   async function podeSair() {
     if (App().telaAtual() === 'lugar' && T.alterado) {
-      const ok = await App().confirmar('Descartar as alterações deste lugar?', 'Descartar', 'Continuar editando');
+      const ok = await App().confirmar('Descartar as alterações desta localização?', 'Descartar', 'Continuar editando');
       if (ok) T.alterado = false;
       return ok;
     }
@@ -669,13 +669,13 @@ const Lugares = (() => {
     const lista = await daCategoria(T.cat);
     const info = infoCat(T.cat);
     let h = '<div class="cats" role="tablist">' + cats.map(c => { const i = infoCat(c.k); return `<button type="button" role="tab" class="cat${c.k === T.cat ? ' ativa' : ''}" data-cat="${esc(c.k)}">${i.ic} ${esc(i.nome)} ${c.n}</button>`; }).join('') + '</div>';
-    h += '<p class="nota-lugares">Toque num lugar para mudar o nome ou o endereço, <b>juntar com outro</b> (quando o mesmo lugar aparece duas vezes) ou <b>excluir</b>. ' +
-      'Um lugar vira favorito ⭐ sozinho quando tem mais de 3 lançamentos.</p>';
+    h += '<p class="nota-lugares">Toque numa localização para mudar o nome ou o endereço, <b>juntar com outra</b> (quando a mesma aparece duas vezes) ou <b>excluir</b>. ' +
+      'Uma localização vira favorita ⭐ sozinha quando tem mais de 3 lançamentos.</p>';
     const linha = (g) => {
       const u = infoCat(g.categoria);
       const meta = `${g.qtd} ${g.qtd === 1 ? u.um : u.varios}${g.ultima ? (g.qtd === 1 ? ' · em ' : (u.k === 'oficina' ? ' · a última em ' : ' · o último em ')) + dataBR(g.ultima) : ''}`;
-      const situ = temPonto(g) ? `<span class="ok">📍 ${esc(g.endereco || 'Lugar marcado no mapa')}</span>`
-        : g.endereco ? `<span>${esc(g.endereco)}</span> · <span class="sem">sem o ponto no mapa</span>` : '<span class="sem">⚠️ Lugar ainda não marcado</span>';
+      const situ = temPonto(g) ? `<span class="ok">📍 ${esc(g.endereco || 'Marcada no mapa')}</span>`
+        : g.endereco ? `<span>${esc(g.endereco)}</span> · <span class="sem">sem o ponto no mapa</span>` : '<span class="sem">⚠️ Ainda não marcada no mapa</span>';
       return `<div class="lugar" data-abrir-lugar="${esc(g.id)}" role="button" tabindex="0">` +
         `<button type="button" class="estrela${g.fav ? '' : ' vazia'}" data-estrela="${esc(g.id)}" aria-label="${g.fav ? 'Tirar dos favoritos' : 'Pôr nos favoritos'}">${g.fav ? '⭐' : '☆'}</button>` +
         `<div class="lt"><b>${esc(g.nome)}</b><small>${meta}</small><small>${situ}</small></div>` +
@@ -683,7 +683,7 @@ const Lugares = (() => {
     };
     const favs = lista.filter(g => g.fav);
     const outros = lista.filter(g => !g.fav);
-    if (!lista.length) h += `<div class="vazio">Nenhum lugar de ${esc(info.nome.toLowerCase())} ainda. Eles aparecem aqui conforme você lança.</div>`;
+    if (!lista.length) h += `<div class="vazio">Nenhuma localização de ${esc(info.nome.toLowerCase())} ainda. Eles aparecem aqui conforme você lança.</div>`;
     if (favs.length) h += '<div class="secao-lugares">Favoritos</div>' + favs.map(linha).join('');
     if (outros.length) h += `<div class="secao-lugares">${favs.length ? (info.k === 'oficina' ? 'Outras' : 'Outros') : (info.k === 'oficina' ? 'As' : 'Os')} ${esc(info.nome.toLowerCase())} que você já usou</div>` + outros.map(linha).join('');
     $('lg-corpo').innerHTML = h;
@@ -721,9 +721,9 @@ const Lugares = (() => {
     $('lu-end').value = g.endereco || '';
     $('lu-fav').checked = !!g.fav;
     const ap = (g.apelidos || []).concat(g.nomes || []).filter((n, i, a) => a.findIndex(x => normalizar(x) === normalizar(n)) === i && normalizar(n) !== normalizar(g.nome));
-    $('lu-apelidos').innerHTML = ap.length ? `Também contam como este lugar os lançamentos com o nome ${ap.slice(0, 5).map(n => `<b>“${esc(n)}”</b>`).join(', ')}.` : '';
+    $('lu-apelidos').innerHTML = ap.length ? `Também contam como esta localização os lançamentos com o nome ${ap.slice(0, 5).map(n => `<b>“${esc(n)}”</b>`).join(', ')}.` : '';
     $('lu-apelidos').classList.toggle('oculto', !ap.length);
-    $('lu-ponto').textContent = T.ponto ? (g.pontoAprendido ? '📍 Lugar aprendido pelo GPS dos seus lançamentos.' : '📍 Lugar marcado no mapa.') : '⚠️ Lugar ainda não marcado no mapa.';
+    $('lu-ponto').textContent = T.ponto ? (g.pontoAprendido ? '📍 Aprendida pelo GPS dos seus lançamentos.' : '📍 Marcada no mapa.') : '⚠️ Ainda não marcada no mapa.';
     // v18: juntar e excluir
     const a = u.k === 'oficina' ? 'a' : 'o';
     const tipo = (u.k === 'posto' || u.k === 'oficina') ? u.singular.toLowerCase() : 'lugar';
@@ -741,13 +741,13 @@ const Lugares = (() => {
     const g = await porId(T.id);
     if (!g) return;
     const nome = $('lu-nome').value.replace(/\s+/g, ' ').trim();
-    if (!nome) { toast('Escreva o nome do lugar.'); return; }
+    if (!nome) { toast('Escreva o nome.'); return; }
     // v18: não deixa ficar igual a outro (mesmo nome e mesmo endereço): aí é para juntar
     const dup = await checarNovo({ nome, cat: $('lu-cat').value, endereco: $('lu-end').value.trim(), ponto: T.ponto, excetoId: g.id });
     if (dup && dup.igual) {
-      await App().escolher(`<h2 class="aviso">⚠️ Já existe um lugar igual</h2><div class="dlg-lugar"><b>${esc(dup.igual.nome)}</b>` +
-        `<small>${esc(dup.igual.endereco || 'sem endereço')}</small></div><p>Não dá para ter dois lugares com o mesmo nome e o mesmo endereço. ` +
-        'Se for o mesmo lugar, use <b>Juntar</b>.</p>', [{ valor: null, texto: 'Entendi', classe: 'primario' }], { html: true });
+      await App().escolher(`<h2 class="aviso">⚠️ Já existe uma localização igual</h2><div class="dlg-lugar"><b>${esc(dup.igual.nome)}</b>` +
+        `<small>${esc(dup.igual.endereco || 'sem endereço')}</small></div><p>Não dá para ter duas localizações com o mesmo nome e o mesmo endereço. ` +
+        'Se for a mesma, use <b>Juntar</b>.</p>', [{ valor: null, texto: 'Entendi', classe: 'primario' }], { html: true });
       return;
     }
     const apelidos = (g.apelidos || []).concat(g.nomes || []);
@@ -758,7 +758,7 @@ const Lugares = (() => {
     if (T.ponto && (T.ponto.lat !== g.lat || T.ponto.lng !== g.lng || g.pontoAprendido)) Object.assign(m, { lat: T.ponto.lat, lng: T.ponto.lng, pontoManual: true });
     await guardar(g, m);
     T.alterado = false;
-    toast('Lugar salvo');
+    toast('Localização salva');
     App().voltar();
     App().agendarSync(800);
   }
@@ -769,15 +769,15 @@ const Lugares = (() => {
     if (!g) return;
     const outros = ordenar((await indice()).filter(x => x.categoria === g.categoria && x.id !== g.id));
     const u = infoCat(g.categoria);
-    if (!outros.length) { toast('Não tem outro lugar desta categoria para juntar.'); return; }
+    if (!outros.length) { toast('Não tem outra localização desta categoria para juntar.'); return; }
     let escolhido = outros[0].id;
     const linha = (x) => `<button class="junt-lin${x.id === escolhido ? ' marcado' : ''}" type="button" data-junt="${esc(x.id)}"><span class="r"></span><span>` +
       `<b>${x.fav ? '⭐ ' : ''}${esc(x.nome)}</b><small>${esc(x.endereco || 'sem endereço')}</small>` +
       `<small>${x.qtd} ${x.qtd === 1 ? u.um : u.varios}${x.ultima ? (x.qtd === 1 ? ' · em ' : (u.k === 'oficina' ? ' · a última em ' : ' · o último em ')) + dataBR(x.ultima) : ''}</small></span></button>`;
     App().abrirDialogo('<div class="fundo-dialogo folha-fundo"><div class="dialogo g-folha posto-folha" role="dialog"><div class="puxador"></div>' +
-      `<h3>Juntar com qual?</h3><p class="sub">“${esc(g.nome)}” (${g.qtd} ${g.qtd === 1 ? u.um : u.varios}) vai virar parte do lugar que você escolher.</p>` +
+      `<h3>Juntar com qual?</h3><p class="sub">“${esc(g.nome)}” (${g.qtd} ${g.qtd === 1 ? u.um : u.varios}) vai virar parte da localização que você escolher.</p>` +
       `<div id="junt-lista">${outros.map(linha).join('')}</div>` +
-      `<div class="junt-exp">Depois de juntar: ${g.qtd === 1 ? `${esc(u.um)} de` : `${g.qtd} ${esc(u.varios)} de`} “${esc(g.nome)}” passa${g.qtd === 1 ? '' : 'm'} a contar no lugar escolhido, e o nome “${esc(g.nome)}” continua sendo reconhecido como ele. Nada é apagado.</div>` +
+      `<div class="junt-exp">Depois de juntar: ${g.qtd === 1 ? `${esc(u.um)} de` : `${g.qtd} ${esc(u.varios)} de`} “${esc(g.nome)}” passa${g.qtd === 1 ? '' : 'm'} a contar na localização escolhida, e o nome “${esc(g.nome)}” continua sendo reconhecido como ele. Nada é apagado.</div>` +
       '<div class="botoes"><button class="botao" type="button" id="junt-nao">Cancelar</button><button class="botao primario" type="button" id="junt-sim">🔗 Juntar</button></div></div></div>',
     () => { /* só fecha */ }, { fora: true });
     $('junt-lista').addEventListener('click', (e) => {
@@ -802,9 +802,9 @@ const Lugares = (() => {
     const g = await porId(T.id);
     if (!g) return;
     const u = infoCat(g.categoria);
-    const r = await App().escolher('<h2>Excluir este lugar?</h2>' +
+    const r = await App().escolher('<h2>Excluir esta localização?</h2>' +
       `<div class="dlg-lugar"><b>${esc(g.nome)}</b><small>${esc(g.endereco || 'sem endereço')}</small></div>` +
-      (g.qtd ? `<p>${g.qtd === 1 ? `O ${esc(u.um)} lançado com ele <b>continua</b>` : `Os ${g.qtd} ${esc(u.varios)} lançados com ele <b>continuam</b>`}, com o nome escrito. O lugar só sai das listas.</p>` +
+      (g.qtd ? `<p>${g.qtd === 1 ? `O ${esc(u.um)} lançado com ele <b>continua</b>` : `Os ${g.qtd} ${esc(u.varios)} lançados com ele <b>continuam</b>`}, com o nome escrito. A localização só sai das listas.</p>` +
         '<p class="dica">Se você lançar de novo com esse nome, ele volta.</p>' : '<p>Ele sai das listas.</p>'),
     [{ valor: null, texto: 'Cancelar' }, { valor: 'sim', texto: '🗑️ Excluir', classe: 'vermelho-cheio' }], { html: true });
     if (r !== 'sim') return;
@@ -828,10 +828,10 @@ const Lugares = (() => {
   async function marcarLugar(id) {
     const g = await porId(id);
     if (!g) return;
-    const p = await escolherNoMapa({ titulo: 'Marcar o lugar', sub: g.nome, lat: g.lat, lng: g.lng });
+    const p = await escolherNoMapa({ titulo: 'Marcar no mapa', sub: g.nome, lat: g.lat, lng: g.lng });
     if (!p) return;
     await guardar(g, { lat: p.lat, lng: p.lng, pontoManual: true, endereco: g.endereco || p.endereco || '' });
-    toast(`Lugar do ${g.nome} marcado 📍`);
+    toast(`Localização do ${g.nome} marcada 📍`);
     if (App().telaAtual() === 'lugares') await renderLista({});
     App().agendarSync(1500);
   }
@@ -858,12 +858,12 @@ const Lugares = (() => {
     });
     $('lu-mudar').onclick = async () => {
       const g = await porId(T.id);
-      const p = await escolherNoMapa({ titulo: 'Marcar o lugar', sub: $('lu-nome').value || (g && g.nome) || '', lat: T.ponto && T.ponto.lat, lng: T.ponto && T.ponto.lng });
+      const p = await escolherNoMapa({ titulo: 'Marcar no mapa', sub: $('lu-nome').value || (g && g.nome) || '', lat: T.ponto && T.ponto.lat, lng: T.ponto && T.ponto.lng });
       if (!p) return;
       T.ponto = { lat: p.lat, lng: p.lng };
       T.alterado = true;
       if (!$('lu-end').value.trim() && p.endereco) $('lu-end').value = p.endereco;
-      $('lu-ponto').textContent = '📍 Lugar marcado no mapa (toque em Salvar).';
+      $('lu-ponto').textContent = '📍 Marcada no mapa (toque em Salvar).';
       miniMapa(Object.assign({}, g || {}, T.ponto));
     };
     $('lu-aqui').onclick = async () => {
@@ -872,7 +872,7 @@ const Lugares = (() => {
       if (!pos) { toast('Não foi possível pegar a localização. Confira se o GPS está ligado.', 4000); return; }
       T.ponto = { lat: pos.lat, lng: pos.lng };
       T.alterado = true;
-      $('lu-ponto').textContent = '📍 Lugar pelo GPS de agora (toque em Salvar).';
+      $('lu-ponto').textContent = '📍 Pelo GPS de agora (toque em Salvar).';
       const g = await porId(T.id);
       miniMapa(Object.assign({}, g || {}, T.ponto));
       if (!$('lu-end').value.trim()) {
