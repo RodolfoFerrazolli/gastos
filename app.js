@@ -43,6 +43,13 @@
   // Histórico das versões (o mais novo primeiro). Aparece em Configurações > "O que há de novo"
   // e abre sozinho uma vez depois de cada atualização.
   const NOVIDADES = [
+    { titulo: 'Versão 23', itens: [
+      '📷 <b>Lançar por foto</b> abre <b>direto na câmera</b>. Para escolher uma foto já tirada, toque em <b>🖼️ Galeria</b>, ao lado do botão de tirar a foto.',
+      '✂️ No recorte, o botão novo <b>📷 Usar e tirar outra</b> guarda a foto do jeito que você recortou e já abre a câmera para a próxima (nota comprida, nota + comprovante...).',
+      '⛽ <b>Abastecimento:</b> a IA lê as fotos <b>em segundo plano</b>. Não precisa mais esperar: tire a da nota, a da bomba e a do painel em seguida, grave áudio ou salve. Cada foto mostra ✓ lida, ⏳ lendo, ⏳ na fila ou ☁️ aguarda. Sem internet, ela lê quando o Wi-Fi voltar.',
+      '🧾 <b>O app aprende o estabelecimento pela nota.</b> Trocou o nome que veio na nota (ex.: "Ivanildo Ismael de Almeida" por "Feirinha da Lua") 2 vezes? Da 3ª em diante ele já vem certo, com ✨ e o nome original embaixo ("Na nota: …"). A categoria também.',
+      '👤 Em <b>Minhas localizações</b>, cada lugar mostra <b>Quem vende aqui</b>: os vendedores reconhecidos pelas notas (nome, CPF/CNPJ ou endereço). O ✕ esquece. O seu CPF da Nota Fiscal Paulista nunca conta.'
+    ] },
     { titulo: 'Versão 22', itens: [
       '🔧 <b>Revisão geral:</b> o app foi testado em celulares lentos, telas pequenas e grandes, com a <b>letra grande</b> do Android, tablet e computador. O que estava apertado ou cortado foi arrumado.',
       '📅 <b>Calendário:</b> o número do dia não fica mais em cima do valor, e valores de 10 mil para cima aparecem como "12 mil".',
@@ -2276,6 +2283,19 @@
   }
   $('f-cat').addEventListener('change', () => renderLocalForm());
   $('f-estab').addEventListener('change', () => { Form.detectado = null; renderLocalForm(); });
+  // v23: "Na nota: …" embaixo do estabelecimento e o aviso de que o app está aprendendo
+  let relogioEstab = null;
+  async function renderEstabNota() {
+    const el = $('f-estab-nota');
+    if (!el) return;
+    const l = Form.l;
+    const html = l && typeof Lugares !== 'undefined' && Lugares.avisoDaNota ? await Lugares.avisoDaNota(l, $('f-estab').value) : '';
+    const aprendido = l && l.estabAprendido && Form.estab0 && $('f-estab').value.trim() === Form.estab0.trim()
+      ? '<div class="aprendendo ok">✨ <b>Reconhecido pela nota:</b> nas outras notas desta pessoa você usou este nome.</div>' : '';
+    el.innerHTML = aprendido ? html.replace(/<div class="aprendendo[\s\S]*$/, '') + aprendido : html;
+    el.classList.toggle('oculto', !el.innerHTML);
+  }
+  $('f-estab').addEventListener('input', () => { clearTimeout(relogioEstab); relogioEstab = setTimeout(renderEstabNota, 350); });
   $('f-local').addEventListener('click', () => abrirFolhaLocal());
 
   /** V10: lançamento confirmado abre para ver (o lápis edita); o que precisa de revisão abre direto no formulário. */
@@ -2324,6 +2344,9 @@
     travarBanco();
     $('f-titular').value = l.titular || '';
     $('f-estab').value = l.estabelecimento || '';
+    Form.estab0 = l.estabelecimento || ''; // v23: para saber se a pessoa trocou o estabelecimento ou a categoria aprendidos
+    Form.cat0 = l.categoria || '';
+    renderEstabNota();
     $('f-itens').innerHTML = '';
     Form.notas = Array.isArray(l.notas) && l.notas.length > 1 ? l.notas : []; // v19: mais de uma nota no lançamento
     let notaAtual = 0;
@@ -2633,26 +2656,54 @@
     return n;
   }
   // câmera do app (ou a do celular, se a pessoa preferir nas configurações)
-  function obterFotoCamera(titulo) {
-    if (prefCameraSistema || !Camera.suportada()) return Camera.abrirSistema();
-    return Camera.abrir({ titulo });
+  function usaCameraDoCelular() { return prefCameraSistema || !Camera.suportada(); }
+  function obterFotoCamera(titulo, galeria) {
+    if (usaCameraDoCelular()) return Camera.abrirSistema();
+    return Camera.abrir({ titulo, galeria: !!galeria });
   }
-  /** Tira a foto e vai direto para o recorte ("Repetir foto" volta para a câmera). Devolve quantas fotos foram guardadas. */
+  /**
+   * Tira a foto e vai direto para o recorte ("Repetir foto" volta para a câmera). Devolve quantas fotos foram guardadas.
+   * v23: opcoes.galeria mostra o botão "Galeria" na câmera do app; opcoes.outra mostra "Usar e tirar outra" no recorte
+   * (guarda a foto e abre a câmera de novo); opcoes.aoUsar(foto) é chamado a cada foto guardada (ex.: a IA já começa a ler).
+   */
   async function tirarFotos(destino, opcoes = {}) {
+    let n = 0;
+    const guardar = (r) => {
+      const foto = { id: novoId(), blob: r.blob, qr: r.qr || null };
+      destino.push(foto);
+      n++;
+      if (opcoes.aoUsar) { try { opcoes.aoUsar(foto); } catch (e) { /* segue */ } }
+    };
     for (;;) {
-      const arquivo = await obterFotoCamera(opcoes.tituloCamera);
-      if (!arquivo) return 0;
+      const titulo = typeof opcoes.tituloFoto === 'function' ? opcoes.tituloFoto(n) : opcoes.tituloCamera;
+      const arquivo = await obterFotoCamera(titulo, opcoes.galeria);
+      if (!arquivo) return n;
+      if (arquivo.galeria) { // v23: escolheu na galeria pela câmera: recorta cada uma
+        const arqs = arquivo.galeria;
+        for (let i = 0; i < arqs.length; i++) {
+          try {
+            const r = await Recorte.abrir(arqs[i], Object.assign({}, opcoes, { repetir: false, outra: false, titulo: arqs.length > 1 ? `Foto ${i + 1} de ${arqs.length}` : '' }));
+            if (r.acao === 'voltar') break;
+            if (r.acao === 'usar') guardar(r);
+          } catch (e) {
+            toast('Não foi possível usar uma das fotos: ' + e.message, 4500);
+          }
+        }
+        return n;
+      }
       let r;
       try {
-        r = await Recorte.abrir(arquivo, Object.assign({ repetir: true }, opcoes));
+        // (com a câmera do próprio celular, abrir de novo precisa de um toque logo antes: lá o "Usar e tirar outra" não aparece)
+        r = await Recorte.abrir(arquivo, Object.assign({ repetir: true }, opcoes, { outra: !!opcoes.outra && !usaCameraDoCelular() }));
       } catch (e) {
         fecharCamada(); // a entrada que a câmera deixou para o recorte
         toast('Não foi possível usar a foto: ' + e.message, 4500);
-        return 0;
+        return n;
       }
       if (r.acao === 'repetir') continue;
-      if (r.acao === 'usar') { destino.push({ id: novoId(), blob: r.blob, qr: r.qr || null }); return 1; }
-      return 0;
+      if (r.acao === 'outra') { guardar(r); continue; } // v23: guarda e abre a câmera de novo
+      if (r.acao === 'usar') { guardar(r); return n; }
+      return n;
     }
   }
   const OPCOES_COMPROVANTE = { tituloCamera: 'Foto da nota ou comprovante' };
@@ -2691,6 +2742,9 @@
       estabelecimento: $('f-estab').value.trim(),
       ajusteAuto: ajusteParaSalvar(itens) // v18
     });
+    // v23: a pessoa trocou o que o app aprendeu: sai o ✨ (e a próxima nota já conta o nome novo)
+    if (l.estabAprendido && l.estabelecimento !== String(Form.estab0 || '').trim()) l.estabAprendido = false;
+    if (l.catAprendida && l.categoria !== Form.cat0) l.catAprendida = false;
     if (Form.totalDe === 'pessoa' && l.valorTotal != null) l.totalPessoa = true; // v18: só neste celular (a mensagem do total)
     // v19: o mesmo gasto lançado duas vezes (mesmo valor, mesmo lugar, até 30 minutos): pergunta (a pessoa pode salvar mesmo assim)
     if ((Form.modo === 'novo' || Form.modo === 'revisar') && !Form.repetidoOk && completo) {
@@ -3032,11 +3086,15 @@
     $('foto-salvar').disabled = !Foto.fotos.length;
     Rascunho.mudou(); // v17
   }
+  // v23: a câmera do app tem o botão "Galeria" e o recorte tem "Usar e tirar outra"
+  const tituloFotoNota = (n) => (Foto.fotos.length ? `Foto ${Foto.fotos.length + 1} da nota` : 'Foto da nota');
   async function tirarFotoNota() {
     const titulo = Foto.fotos.length ? `Foto ${Foto.fotos.length + 1} da nota` : 'Foto da nota';
-    if (await tirarFotos(Foto.fotos, Object.assign({ titulo }, OPCOES_NOTA))) renderFotoNota();
+    const n = await tirarFotos(Foto.fotos, Object.assign({ titulo }, OPCOES_NOTA, { galeria: true, outra: true, tituloFoto: tituloFotoNota, aoUsar: () => renderFotoNota() }));
+    if (n) renderFotoNota();
+    return n;
   }
-  async function abrirFoto() {
+  async function abrirFoto(opcoes = {}) {
     const p = await Perfil.obter();
     if (p && p.servidorAntigo) {
       toast('O servidor ainda está na versão antiga e não lê notas por foto. Avise o organizador para atualizar o Apps Script.', 6000);
@@ -3050,7 +3108,12 @@
     mostrarTela('foto');
     Rascunho.comecar(rascunhoFoto()); // v17
     obterLocalizacao().then(pos => { if (Foto.token === token) Foto.gps = pos; });
-    // a pessoa escolhe: "Tirar foto" (câmera) ou "Galeria"
+    // v23: a câmera já abre (com o botão "Galeria" dentro). Fechou sem tirar foto: volta para onde estava.
+    // Com a câmera do próprio celular (não dá para pôr botão nela), fica nesta tela, que tem a Galeria.
+    if (opcoes.semCamera) return; // v23: recuperando o rascunho (as fotos já estão aqui)
+    const doCelular = usaCameraDoCelular();
+    const n = await tirarFotoNota();
+    if (!n && !doCelular && Foto.token === token && telaAtual === 'foto' && !Foto.fotos.length) setTimeout(() => { if (Foto.token === token && telaAtual === 'foto' && !Foto.fotos.length) voltar(); }, 60);
   }
   $('foto-camera').onclick = () => tirarFotoNota();
   $('foto-galeria').onchange = async (e) => { if (await adicionarFotos(e.target, Foto.fotos, OPCOES_NOTA)) renderFotoNota(); };
@@ -3377,7 +3440,7 @@
   }
   async function restaurarFoto(r) {
     const d = r.dados || {};
-    await abrirFoto();
+    await abrirFoto({ semCamera: true });
     if (telaAtual !== 'foto') return;
     Foto.token = d.token || Foto.token;
     Foto.gps = d.gps || null;
@@ -4024,6 +4087,18 @@
     if (!l.enderecoDe && lida && l.endereco) return 'nota'; // lançamentos de antes da v11: a nota quase sempre traz o endereço
     return l.origem === 'foto' ? 'foto' : '';
   }
+  /** v23: linha com um valor e um pedaço de HTML junto (ex.: o ✨ do aprendido). */
+  function linhaVerHtml(rotulo, valor, extraHtml) {
+    if (valor == null || valor === '') return '';
+    return `<div class="ver-lin"><span>${esc(rotulo)}</span><b>${esc(valor)}${extraHtml || ''}</b></div>`;
+  }
+  /** v23: o estabelecimento, com o ✨ (aprendido) e o nome que veio na nota embaixo. */
+  function linhaEstabVer(l) {
+    if (!l.estabelecimento) return '';
+    const naNota = l.notaNome && Lugares._normalizar(l.notaNome) !== Lugares._normalizar(l.estabelecimento)
+      ? `<span class="na-nota">🧾 Na nota: <b>${esc(l.notaNome)}</b></span>` : '';
+    return linhaVerHtml('Estabelecimento', l.estabelecimento, (l.estabAprendido ? ' <span class="ia-mark" title="Aprendido pelas notas">✨</span>' : '') + naNota);
+  }
   async function htmlVerLancamento(id) {
     const l = await Banco.obter('lancamentos', id);
     if (!l || l.excluirPendente) return null;
@@ -4033,8 +4108,9 @@
     const banco = [l.banco, l.titular].filter(Boolean).join(' · ');
     let corpo = `<div class="ver-cab"><div><div class="t">${esc(descricaoLanc(l))}</div><div class="s">${esc([l.categoria, l.meioPagamento].filter(Boolean).join(' · '))}</div></div>` +
       `<div class="v">${l.valorTotal != null ? brl(l.valorTotal) : '—'}</div></div>` +
-      '<div class="ver-caixa">' + linhaVer('Data e hora', dataTxt) + linhaVer('Categoria', l.categoria) + linhaVer('Pagamento', l.meioPagamento) +
-      linhaVer('Banco / titular', banco) + linhaVer('Estabelecimento', l.estabelecimento) + '</div>' +
+      '<div class="ver-caixa">' + linhaVer('Data e hora', dataTxt) + linhaVerHtml('Categoria', l.categoria, l.catAprendida ? ' <span class="ia-mark" title="Aprendido pelas notas">✨</span>' : '') +
+      linhaVer('Pagamento', l.meioPagamento) + linhaVer('Banco / titular', banco) + linhaEstabVer(l) + '</div>' +
+      (l.estabAprendido ? `<div class="aprendido-caixa">✨ <b>Reconhecido pela nota.</b> Nas outras notas ${l.notaNome ? 'de <b>' + esc(l.notaNome) + '</b> ' : 'desta pessoa '}você usou <b>${esc(l.estabelecimento)}</b>${l.catAprendida ? ' (' + esc(l.categoria) + ')' : ''}. Se não for, toque no ✏️ e troque.</div>` : '') +
       mapaHtml(l.lat, l.lng, l.endereco, l.estabelecimento || descricaoLanc(l), deOndeEndereco(l));
     // V12: foto de um comprovante sem o endereço da loja: o mapa usa o GPS de onde a foto foi tirada (pode ser outro lugar)
     if (deOndeEndereco(l) === 'foto' && l.lat != null) {
@@ -4310,7 +4386,7 @@
   window.App = {
     esc, brl, plural, toast, confirmar, escolher, abrirDialogo, fecharDialogo, menuMais, listas, preencherSelect,
     obterLocalizacao, mensagemErroGeral, miniatura, listasVisor, toqueNaMiniatura, baixarArquivo, erroAoBaixar,
-    tirarFotos, adicionarFotos, fmtDuracao, urlDe, agendarSync, mostrarTela, voltar, exibirInicio, quandoHistoricoPronto,
+    tirarFotos, adicionarFotos, usaCameraDoCelular, fmtDuracao, urlDe, agendarSync, mostrarTela, voltar, exibirInicio, quandoHistoricoPronto,
     chaveDia, ehDinheiro, normalizarEmail, dialogoCampos, mostrarDica, abrirCamada, fecharCamada,
     // V10
     lancar, exibirLancamentos, abrirVer, mapaHtml, linhaVer, rodapeVer, fotosVerHtml, textoQtdItem, receberPedidosRespondidos, mostrarAvisosPedidos,

@@ -704,6 +704,212 @@ const Lugares = (() => {
     setTimeout(() => { try { m.invalidateSize(); } catch (e) { /* fechou */ } }, 150);
   }
 
+  // ------------------------------------------------------------------
+  //  v23: o app aprende o estabelecimento pela nota.
+  //  Cada vendedor vira uma "ficha" com o que veio nas notas dele: CPF/CNPJ, nome e endereço.
+  //  Qualquer um desses dados numa nota nova reconhece a pessoa (o documento vale mais que o nome;
+  //  o endereço sozinho só decide quando todo mundo daquele endereço é o mesmo lugar).
+  //  As 2 últimas notas da ficha com o mesmo estabelecimento: da 3ª em diante ele vem sozinho (e a categoria, se as 2 forem iguais).
+  //  Um CPF que aparece com nomes diferentes não é de um vendedor (ex.: o CPF da própria pessoa na nota): não conta.
+  // ------------------------------------------------------------------
+  const GENERICOS = /^(mercado|supermercado|minimercado|mini|feira|feirante|posto|padaria|farmacia|drogaria|loja|restaurante|bar|lanchonete|acougue|hortifruti|sacolao|quitanda|comercio|comercial|empresa|cliente|consumidor|vendedor|cupom|nota|fiscal|de|da|do|dos|das|e)$/;
+  /** O nome que reconhece o vendedor: nome completo (2 palavras ou mais), sem números, sem "Ltda" e sem ser só palavras gerais. */
+  function chaveNomeNota(t) {
+    const x = normalizar(t).replace(/\d+/g, ' ').replace(/\b(mei|cpf|cnpj)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    const palavras = x.split(' ').filter(p => p.length >= 2);
+    if (palavras.length < 2 || palavras.join('').length < 8) return '';
+    if (palavras.every(p => GENERICOS.test(p))) return '';
+    return palavras.join(' ');
+  }
+  function docDe(l) { const d = String(l.notaDoc || '').replace(/\D/g, ''); return d.length === 11 || d.length === 14 ? d : ''; }
+  function mascararDoc(d) {
+    d = String(d || '');
+    if (d.length === 11) return `CPF ***.${d.slice(3, 6)}.${d.slice(6, 9)}-**`;
+    if (d.length === 14) return `CNPJ ${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
+    return '';
+  }
+  const quandoL = (l) => Number(l.dataHora || l.criadoEm || 0);
+
+  /** As fichas dos vendedores (sem o lançamento "fora", que está sendo reconhecido agora). */
+  async function fichas(fora) {
+    const todos = (await Banco.todos('lancamentos')).filter(l => !l.excluirPendente && l.id !== fora && l.status !== 'aguardando_ia' &&
+      String(l.estabelecimento || '').trim() && (l.notaNome || l.notaDoc) && !l.fichaEsquecida).sort((a, b) => quandoL(a) - quandoL(b));
+    const nomesPorCpf = new Map();
+    todos.forEach((l) => {
+      const d = docDe(l);
+      if (d.length !== 11) return;
+      if (!nomesPorCpf.has(d)) nomesPorCpf.set(d, new Set());
+      const k = chaveNomeNota(l.notaNome);
+      if (k) nomesPorCpf.get(d).add(k);
+    });
+    const cpfRuim = new Set(Array.from(nomesPorCpf).filter(([, n]) => n.size > 1).map(([d]) => d));
+    const docOk = (l) => { const d = docDe(l); return d && !cpfRuim.has(d) ? d : ''; };
+    const pai = todos.map((_, i) => i);
+    const docRaiz = todos.map(l => docOk(l));
+    const raiz = (i) => (pai[i] === i ? i : (pai[i] = raiz(pai[i])));
+    const juntar = (a, b, porNome) => {
+      a = raiz(a); b = raiz(b);
+      if (a === b) return;
+      if (porNome && docRaiz[a] && docRaiz[b] && docRaiz[a] !== docRaiz[b]) return; // documentos diferentes: são vendedores diferentes
+      pai[b] = a;
+      if (!docRaiz[a]) docRaiz[a] = docRaiz[b];
+    };
+    const porDoc = new Map();
+    todos.forEach((l, i) => { const d = docOk(l); if (!d) return; if (porDoc.has(d)) juntar(porDoc.get(d), i, false); else porDoc.set(d, i); });
+    const porNome = new Map();
+    todos.forEach((l, i) => { const n = chaveNomeNota(l.notaNome); if (!n) return; if (porNome.has(n)) juntar(porNome.get(n), i, true); else porNome.set(n, i); });
+    const grupos = new Map();
+    todos.forEach((l, i) => { const r = raiz(i); if (!grupos.has(r)) grupos.set(r, []); grupos.get(r).push(l); });
+    return Array.from(grupos.values()).map((ls) => {
+      const ult = ls.slice(-2);
+      const mesmo = ult.length === 2 && normalizar(ult[0].estabelecimento) === normalizar(ult[1].estabelecimento);
+      const docs = [];
+      const nomes = [];
+      const chavesNome = new Set();
+      const enderecos = [];
+      const chavesEnd = new Set();
+      ls.slice().reverse().forEach((l) => { // o mais novo primeiro
+        const d = docOk(l);
+        if (d && !docs.includes(d)) docs.push(d);
+        const n = String(l.notaNome || '').trim();
+        if (n && !nomes.some(x => normalizar(x) === normalizar(n))) nomes.push(n);
+        const k = chaveNomeNota(n);
+        if (k) chavesNome.add(k);
+        const e = String(l.notaEndereco || '').trim();
+        const ke = e ? chaveEndereco(e) : '';
+        if (ke && /\d/.test(ke) && !chavesEnd.has(ke)) { chavesEnd.add(ke); enderecos.push(e); }
+      });
+      return {
+        ids: ls.map(l => l.id), qtd: ls.length, docs, nomes, chavesNome, enderecos, chavesEnd,
+        estab: String(ls[ls.length - 1].estabelecimento).trim(),
+        aprendido: mesmo ? String(ult[1].estabelecimento).trim() : '',
+        categoria: mesmo && ult[0].categoria && ult[0].categoria === ult[1].categoria ? ult[1].categoria : '',
+        renomeado: ls.some(l => normalizar(l.estabelecimento) !== normalizar(l.notaNome)),
+        cpfRuim
+      };
+    });
+  }
+
+  /** A ficha de quem vendeu nesta nota (ou null se não der para ter certeza). */
+  function reconhecer(l, lista) {
+    if (!lista.length) return null;
+    const ruins = lista[0].cpfRuim;
+    let d = docDe(l);
+    if (d && ruins.has(d)) d = '';
+    const n = chaveNomeNota(l.notaNome);
+    const e = l.notaEndereco ? chaveEndereco(l.notaEndereco) : '';
+    const fD = d ? lista.find(f => f.docs.includes(d)) : null;
+    const fN = n ? lista.find(f => f.chavesNome.has(n)) : null;
+    if (fD && fN && fD !== fN) return null; // o documento é de uma pessoa e o nome de outra: não decide
+    let f = fD || fN;
+    if (f && d && f.docs.length && !f.docs.includes(d)) return null; // o mesmo nome, mas outro documento: outra pessoa
+    if (!f && e && /\d/.test(e)) {
+      const pelo = lista.filter(x => x.chavesEnd.has(e));
+      const nomesAprendidos = new Set(pelo.map(x => normalizar(x.aprendido)));
+      if (pelo.length && !nomesAprendidos.has('') && nomesAprendidos.size === 1 && !(d && pelo.some(x => x.docs.length && !x.docs.includes(d)))) f = pelo[0];
+    }
+    return f && f.aprendido ? f : null;
+  }
+
+  /**
+   * v23: o lançamento que a IA acabou de ler: se o vendedor já foi reconhecido 2 vezes, o estabelecimento (e a categoria) vêm sozinhos.
+   * Devolve true se mudou alguma coisa (quem chama grava e manda para o servidor).
+   */
+  async function aplicarAprendido(l) {
+    if (!l || l.estabAprendido || l.fichaEsquecida || !(l.notaNome || l.notaDoc)) return false;
+    const f = reconhecer(l, await fichas(l.id));
+    if (!f) return false;
+    let mudou = false;
+    const antes = String(l.estabelecimento || '');
+    if (normalizar(antes) !== normalizar(f.aprendido)) {
+      if (!String(l.descricao || '').trim() || normalizar(l.descricao) === normalizar(antes) || normalizar(l.descricao) === normalizar(l.notaNome)) l.descricao = f.aprendido;
+      l.estabelecimento = f.aprendido;
+      l.estabAprendido = true;
+      mudou = true;
+    }
+    if (f.categoria && l.categoria !== f.categoria) { l.categoria = f.categoria; l.catAprendida = true; mudou = true; }
+    if (mudou) {
+      // a localização é a do lugar (o endereço impresso na nota do feirante pode ser o da casa dele)
+      const g = (await indice()).find(x => normalizar(x.nome) === normalizar(f.aprendido) && temPonto(x));
+      if (g && (l.enderecoDe === 'nota' || l.lat == null)) {
+        l.lat = g.lat; l.lng = g.lng;
+        if (g.endereco) l.enderecoMapa = g.endereco;
+      }
+      l.alteradoEm = Date.now();
+      l.sync = 'pendente';
+      cache = null;
+    }
+    return mudou;
+  }
+
+  /** v23: o aviso embaixo do estabelecimento, enquanto a pessoa revisa: "Na nota: …" e se o app está aprendendo. */
+  async function avisoDaNota(l, digitado) {
+    if (!l || !(l.notaNome || l.notaDoc)) return '';
+    const partes = [l.notaNome ? `<b>${esc(l.notaNome)}</b>` : '', mascararDoc(docDe(l)), esc(String(l.notaEndereco || '').split(',').slice(0, 2).join(','))].filter(Boolean);
+    let html = `<span class="na-nota">🧾 Na nota: ${partes.join(' · ')}</span>`;
+    const t = String(digitado || '').trim();
+    if (t && normalizar(t) !== normalizar(l.notaNome) && !l.fichaEsquecida) {
+      const lista = await fichas(l.id);
+      const ruins = lista.length ? lista[0].cpfRuim : new Set();
+      const d = docDe(l);
+      const n = chaveNomeNota(l.notaNome);
+      const f = (d && !ruins.has(d) ? lista.find(x => x.docs.includes(d)) : null) || (n ? lista.find(x => x.chavesNome.has(n)) : null);
+      const quem = esc(primeiroNomeNota(l));
+      if (f && normalizar(f.estab) === normalizar(t)) {
+        html += `<div class="aprendendo ok">✨ <b>Aprendido:</b> da próxima nota ${quem ? 'de ' + quem + ' ' : ''}em diante, o app já põe <b>${esc(t)}</b> sozinho.</div>`;
+      } else if (n || (d && !ruins.has(d))) {
+        html += `<div class="aprendendo">📝 <b>Aprendendo:</b> se na próxima nota ${quem ? 'de ' + quem + ' ' : ''}você também usar <b>${esc(t)}</b>, da 3ª vez em diante o app já põe sozinho.</div>`;
+      }
+    }
+    return html;
+  }
+  function primeiroNomeNota(l) {
+    const n = String(l.notaNome || '').trim();
+    if (!n) return '';
+    return chaveNomeNota(n) && n.split(/\s+/).length <= 6 ? n.split(/\s+/)[0] : n.split(/\s+/).slice(0, 3).join(' ');
+  }
+
+  /** v23: "Quem vende aqui" na tela do lugar. */
+  async function renderFichas(g) {
+    const el = $('lu-fichas');
+    if (!el) return;
+    const lista = (await fichas(null)).filter(f => f.renomeado && normalizar(f.estab) === normalizar(g.nome))
+      .sort((a, b) => b.qtd - a.qtd);
+    T.fichas = lista;
+    if (!lista.length) { el.innerHTML = ''; el.classList.add('oculto'); return; }
+    el.innerHTML = '<h3>🧾 Quem vende aqui</h3><p class="sub">Aprendido das notas. Qualquer um destes dados numa nota (nome, CPF/CNPJ ou endereço) já reconhece a pessoa.</p>' +
+      lista.map((f, i) => {
+        const titulo = f.nomes[0] || mascararDoc(f.docs[0]) || 'Vendedor';
+        const detalhes = [f.nomes[0] ? mascararDoc(f.docs[0]) : '', f.enderecos[0] || ''].filter(Boolean).join(' · ') || (f.nomes[0] ? '' : '(a nota não traz o nome)');
+        const st = f.aprendido && normalizar(f.aprendido) === normalizar(g.nome)
+          ? `<span class="fx-st">✓ Automático · ${f.qtd} ${f.qtd === 1 ? 'nota' : 'notas'}</span>`
+          : `<span class="fx-st fx-ap">Aprendendo · ${f.qtd} ${f.qtd === 1 ? 'nota' : 'notas'} (falta 1)</span>`;
+        return `<div class="ficha"><span class="ic" aria-hidden="true">👤</span><div class="tx"><b>${esc(titulo)}</b>${detalhes ? `<small>${esc(detalhes)}</small>` : ''}${st}</div>` +
+          `<button class="x" type="button" data-esquecer-ficha="${i}" aria-label="Esquecer ${esc(titulo)}">✕</button></div>`;
+      }).join('') + '<p class="sub">O ✕ esquece a pessoa: as próximas notas dela voltam a vir com o nome da nota.</p>';
+    el.classList.remove('oculto');
+  }
+  async function esquecerFicha(i) {
+    const f = (T.fichas || [])[i];
+    if (!f) return;
+    const titulo = f.nomes[0] || mascararDoc(f.docs[0]) || 'esta pessoa';
+    if (!(await App().confirmar(`Esquecer ${titulo}? As próximas notas dessa pessoa voltam a vir com o nome da nota (e o app aprende de novo se você trocar 2 vezes).`, 'Esquecer', 'Cancelar'))) return;
+    const agora = Date.now();
+    for (const id of f.ids) {
+      const l = await Banco.obter('lancamentos', id);
+      if (!l) continue;
+      l.fichaEsquecida = true;
+      l.alteradoEm = agora;
+      l.sync = 'pendente';
+      await Banco.gravar('lancamentos', l);
+    }
+    cache = null;
+    toast('Pronto: esquecido.');
+    App().agendarSync(1500);
+    const g = await porId(T.id);
+    if (g) renderFichas(g);
+  }
+
   async function renderLugar(dados) {
     const g = await porId(dados.id);
     if (!g) return false;
@@ -734,6 +940,7 @@ const Lugares = (() => {
     $('lu-juntar').classList.toggle('oculto', !outrosMesmoTipo);
     $('lu-excluir').textContent = `🗑️ Excluir est${art === 'a' ? 'a' : 'e'} ${tipo}`;
     setTimeout(() => miniMapa(Object.assign({}, g, T.ponto || {})), 60);
+    renderFichas(g).catch(() => { /* opcional */ }); // v23
     return true;
   }
 
@@ -852,6 +1059,7 @@ const Lugares = (() => {
     $('lu-salvar').onclick = salvarLugar;
     $('lu-juntar').onclick = abrirJuntar; // v18
     $('lu-excluir').onclick = excluirLugar; // v18
+    $('lu-fichas').addEventListener('click', (e) => { const b = e.target.closest('[data-esquecer-ficha]'); if (b) esquecerFicha(Number(b.dataset.esquecerFicha)); }); // v23
     ['lu-nome', 'lu-cat', 'lu-end', 'lu-fav'].forEach((id) => {
       $(id).addEventListener('input', () => { T.alterado = true; });
       $(id).addEventListener('change', () => { T.alterado = true; });
@@ -893,6 +1101,7 @@ const Lugares = (() => {
     escolherNoMapa, mapaAberto, fecharMapa: () => fecharMapa(null), chipsHtml, infoCat, catDeLanc, catDeReg, nomeDoLocal, temPonto,
     enderecoDoLocal, textoDistancia, distancia, dataBR, // V14: o campo do posto/oficina
     diagnostico, // V16: vai junto no pedido do 🐞
+    aplicarAprendido, avisoDaNota, mascararDoc, fichas, // v23: o estabelecimento aprendido pela nota
     // usados nos testes
     _normalizar: normalizar, _aprenderPonto: aprenderPonto, _distancia: distancia, _mapaAtual: () => (M ? M.mapa : null)
   };

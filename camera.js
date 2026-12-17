@@ -291,11 +291,12 @@ const Camera = (() => {
   }
 
   /**
-   * Abre a câmera. Devolve a foto (Blob/File) ou null se a pessoa fechar.
+   * Abre a câmera. Devolve a foto (Blob/File), { galeria: [fotos] } (v23: escolheu na galeria) ou null se a pessoa fechar.
    */
-  function abrir({ titulo = '' } = {}) {
+  function abrir({ titulo = '', galeria = false } = {}) {
     if (estado) fechar(null);
     return new Promise((resolver) => {
+      $('camera-galeria').classList.toggle('oculto', !galeria); // v23: o botão "Galeria" dentro da câmera
       estado = {
         stream: null, track: null, resolver, luz: 'testar', lanterna: false, flash: false,
         ocupado: false, cap: {}, fotoCap: null, traseiras: [], relogios: {}
@@ -747,6 +748,13 @@ const Camera = (() => {
     $('camera-lanterna').onclick = () => alternarLuz();
     $('camera-trocar').onclick = () => trocarCamera();
     $('camera').addEventListener('click', (ev) => { focarEm(ev); });
+    // v23: "Galeria" dentro da câmera: fecha a câmera e devolve as fotos escolhidas (a entrada do histórico fica para o recorte)
+    $('camera-galeria').addEventListener('click', (ev) => ev.stopPropagation());
+    $('camera-galeria-input').addEventListener('change', (e) => {
+      const fotos = Array.from(e.target.files || []);
+      e.target.value = '';
+      if (estado && fotos.length) fechar({ galeria: fotos });
+    });
     const sistema = $('camera-sistema');
     sistema.addEventListener('change', (e) => {
       const f = e.target.files && e.target.files[0];

@@ -24,11 +24,13 @@ const Sync = (() => {
     'titular', 'estabelecimento', 'origem', 'status', 'lat', 'lng', 'precisao', 'alteradoEm', 'qrNota', 'fotosNota',
     'enderecoMapa', // V12: o endereço do lugar marcado no mapa
     'ajusteAuto', // v18: o aviso do ajuste automático (a pessoa pode tirar)
-    'audiosVoz']; // v19: quantos áudios o lançamento por voz tem (o servidor espera todos chegarem)
+    'audiosVoz', // v19: quantos áudios o lançamento por voz tem (o servidor espera todos chegarem)
+    'estabAprendido', 'catAprendida', 'fichaEsquecida']; // v23: o que o app preencheu sozinho (aprendido das notas); vendedor esquecido
   // Campos que só o servidor preenche
   const CAMPOS_SERVIDOR = ['endereco', 'participante', 'transcricao', 'observacaoIA', 'qtdFotos', 'temAudio', 'fonteDados', 'chaveNota',
     'enderecoDe', 'alteradoPor', 'cnpj', // V11: de onde veio o endereço; quem mexeu por último ("IA" = entrou direto: ✨)
-    'notas']; // v19: as notas de um lançamento com mais de uma nota
+    'notas', // v19: as notas de um lançamento com mais de uma nota
+    'notaNome', 'notaDoc', 'notaEndereco']; // v23: quem vendeu, como veio na nota (para aprender o estabelecimento)
   // Veículos (V4; a cor entrou na V5)
   const CAMPOS_VEICULO = ['montadora', 'modelo', 'ano', 'placa', 'cor', 'observacao', 'alteradoEm',
     'tanque', 'pneusInicio', // V12: capacidade do tanque e a troca antiga dos pneus
@@ -229,6 +231,15 @@ const Sync = (() => {
     }
     await Banco.gravar('lancamentos', local);
     await sincronizarArquivos(s.id, s.arquivos);
+    // v23: a IA acabou de ler a nota: se o vendedor já foi reconhecido 2 vezes, o estabelecimento (e a categoria) vêm sozinhos
+    if (antes === 'aguardando_ia' && local.status !== 'aguardando_ia' && !local.excluirPendente && typeof Lugares !== 'undefined' && Lugares.aplicarAprendido) {
+      try {
+        if (await Lugares.aplicarAprendido(local)) {
+          await Banco.gravar('lancamentos', local);
+          if (rodando) deNovo = Object.assign({ silencioso: true }, deNovo || {}); // manda logo a mudança (uma volta a mais da sincronização)
+        }
+      } catch (e) { /* aprender é opcional */ }
+    }
     return antes === 'aguardando_ia' && local.status === 'revisar' ? 'interpretado' : 'ok';
   }
 
@@ -567,24 +578,99 @@ const Sync = (() => {
    * Lê os áudios e as fotos de um abastecimento salvo e grava o resultado para a pessoa revisar.
    * Devolve 'lido', 'nada', ou { parar: 'limite' | 'config', mensagem }.
    */
+  // v23: abastecimento que a tela ainda está lendo (a pessoa salvou no meio): a sincronização espera, sem ler de novo
+  const lendoAgora = new Set();
+  function marcarLendo(id, sim) { if (sim) lendoAgora.add(id); else lendoAgora.delete(id); }
+
+  /** v23: depois de uma leitura, o que ainda falta ler (fotos e áudios que não foram lidos) e, se nada faltar, se precisa revisar. */
+  async function concluirLeitura(atual, resp, idsLidos, qrUsado) {
+    mesclarLeitura(atual, resp);
+    const partes = !!atual.lidaEmPartes; // v23: uma parte já tinha sido lida (na tela ou antes): junta, sem apagar
+    if (resp.transcricao) atual.transcricao = ((partes && atual.transcricao ? atual.transcricao + ' · ' : '') + resp.transcricao).slice(0, 1500);
+    if (resp.fonte) atual.fonte = partes && atual.fonte ? Array.from(new Set(String(atual.fonte).split('+').concat(String(resp.fonte).split('+')))).join('+') : resp.fonte;
+    if (resp.chave) atual.chaveNota = resp.chave;
+    const avisos = [avisosDaLeitura(resp)];
+    if (resp.falhas && resp.falhas.length) avisos.push(resp.falhas.join(' ') + ' Preencha você mesmo.');
+    const novosAvisos = avisos.filter(Boolean).join(' ');
+    const resumo = resumoDaLeitura(resp);
+    if (partes) {
+      atual.observacao = [atual.observacao, novosAvisos].filter(Boolean).join(' ').slice(0, 500);
+      atual.resumoLeitura = [atual.resumoLeitura, resumo].filter(Boolean).join('; ');
+    } else {
+      atual.observacao = novosAvisos.slice(0, 500);
+      atual.resumoLeitura = resumo;
+    }
+    if (qrUsado) atual.qrLido = true;
+    // as fotos e os áudios lidos ficam marcados (só neste celular): a próxima leitura manda só os novos
+    const arqs = (await Banco.porIndice('arquivos', 'lancamentoId', atual.id)).filter(a => !a.remover);
+    for (const a of arqs) {
+      if (idsLidos.includes(a.id) && !a.lido) { a.lido = true; await Banco.gravar('arquivos', a); }
+    }
+    const restaF = atual.tipo === 'abastecimento' && (arqs.some(a => a.tipo === 'foto' && !a.lido) || (!!atual.qrNota && !atual.qrLido));
+    const restaA = arqs.some(a => a.tipo === 'audio' && !a.lido);
+    atual.lerNota = !!(atual.lerNota && restaF);
+    atual.lerVoz = !!(atual.lerVoz && restaA);
+    atual.duvidaLeitura = !!atual.duvidaLeitura || (resp.duvida !== undefined ? !!resp.duvida || !!(resp.falhas && resp.falhas.length)
+      : !!(resp.aviso || resp.observacao || (resp.falhas && resp.falhas.length))); // servidor antigo: qualquer aviso
+    if (atual.lerNota || atual.lerVoz) {
+      atual.lidaEmPartes = true; // ainda falta uma parte: continua "aguardando a IA"
+    } else {
+      // V11: revisar só quando falta algo ou a leitura ficou em dúvida
+      const revisar = atual.duvidaLeitura || valoresNaoBatem(atual) || (atual.tipo === 'abastecimento' && faltaNoAbastecimento(atual).length > 0);
+      atual.status = revisar ? 'revisar' : 'confirmado';
+      atual.autoIA = !revisar; // fica só neste celular: mostra o selo "✨ IA" até a pessoa abrir e salvar
+      atual.lidaEmPartes = false;
+      atual.duvidaLeitura = false;
+    }
+    atual.alteradoEm = Date.now();
+    atual.sync = 'pendente';
+    await Banco.gravar('registros', atual);
+  }
+
+  /** v23: a tela estava lendo quando a pessoa salvou: a resposta vai para o abastecimento salvo (a IA não lê de novo). */
+  async function concluirLeituraSalva(id, resp, idsLidos, qrUsado) {
+    const atual = await Banco.obter('registros', id);
+    if (!atual || atual.excluirPendente || atual.status !== 'aguardando_ia') return false;
+    await concluirLeitura(atual, resp, idsLidos || [], !!qrUsado);
+    return true;
+  }
+
+  /**
+   * Lê os áudios e as fotos de um abastecimento salvo e grava o resultado para a pessoa revisar.
+   * v23: lê só as fotos e os áudios que ainda não foram lidos (os lidos na tela ficam marcados).
+   * Devolve 'lido', 'nada', ou { parar: 'limite' | 'config', mensagem }.
+   */
   async function lerGastoVeiculo(id) {
+    if (lendoAgora.has(id)) return 'nada'; // a tela ainda está lendo: a resposta dela vem para cá
     const reg = await Banco.obter('registros', id);
     if (!reg || reg.status !== 'aguardando_ia' || reg.excluirPendente) return 'nada';
     const arqs = (await Banco.porIndice('arquivos', 'lancamentoId', id)).filter(a => !a.remover);
     const porData = (a, b) => (a.criadoEm || 0) - (b.criadoEm || 0);
-    const audios = arqs.filter(a => a.tipo === 'audio').sort(porData);
-    const fotos = arqs.filter(a => a.tipo === 'foto').sort(porData);
+    const audiosTodos = arqs.filter(a => a.tipo === 'audio').sort(porData);
+    const fotosTodas = arqs.filter(a => a.tipo === 'foto').sort(porData);
+    const audios = audiosTodos.filter(a => !a.lido);
+    const fotos = fotosTodas.filter(a => !a.lido);
+    const qr = reg.qrNota && !reg.qrLido ? reg.qrNota : '';
     // só o celular que gravou o áudio ou tirou a foto manda ler (assim a IA gratuita não lê duas vezes);
     // nos outros celulares da conta a pessoa pode pedir "Ler agora" abrindo o abastecimento
     const querVoz = !!reg.lerVoz && audios.length > 0;
-    const querNota = !!reg.lerNota && reg.tipo === 'abastecimento' && (fotos.length > 0 || !!reg.qrNota);
-    if (!querVoz && !querNota) return 'nada'; // o áudio ou a foto ainda não estão aqui: espera
+    const querNota = !!reg.lerNota && reg.tipo === 'abastecimento' && (fotos.length > 0 || !!qr);
+    if (!querVoz && !querNota) {
+      // v23: tudo o que está aqui já foi lido (ex.: a tela leu e a pessoa salvou): termina sem chamar a IA
+      const tudoLidoVoz = !reg.lerVoz || (audiosTodos.length > 0 && !audios.length);
+      const tudoLidoNota = !reg.lerNota || (fotosTodas.length > 0 && !fotos.length && !qr);
+      if ((reg.lerVoz || reg.lerNota) && tudoLidoVoz && tudoLidoNota) {
+        await concluirLeitura(reg, { campos: {} }, [], false);
+        return 'lido';
+      }
+      return 'nada'; // o áudio ou a foto ainda não estão aqui: espera
+    }
     let resp;
     try {
       resp = await lerAbastecimento({
-        audios: audios.map(a => ({ mime: a.mime || 'audio/webm', base64: () => base64DoArquivo(a) })),
-        fotos: fotos.map(f => ({ mime: f.mime || 'image/jpeg', qr: !!f.qr, base64: () => base64DoArquivo(f) })),
-        qr: reg.qrNota || '', lerVoz: querVoz, lerNota: querNota
+        audios: querVoz ? audios.map(a => ({ mime: a.mime || 'audio/webm', base64: () => base64DoArquivo(a) })) : [],
+        fotos: querNota ? fotos.map(f => ({ mime: f.mime || 'image/jpeg', qr: !!f.qr, base64: () => base64DoArquivo(f) })) : [],
+        qr: querNota ? qr : '', lerVoz: querVoz, lerNota: querNota
       });
     } catch (e) {
       if (e instanceof Api.ErroServidor && e.codigo === 'ia_limite') return { parar: 'limite' };
@@ -593,27 +679,11 @@ const Sync = (() => {
       const oque = querVoz && querNota ? 'os áudios e as fotos' : querVoz ? (audios.length > 1 ? 'os áudios' : 'o áudio') : (fotos.length > 1 ? 'as fotos' : 'a foto');
       resp = { campos: {}, falhas: [`A IA não conseguiu ler ${oque}.`] };
     }
+    if (lendoAgora.has(id)) return 'nada';
     const atual = await Banco.obter('registros', id); // pode ter mudado enquanto a IA lia
-    if (!atual || atual.excluirPendente) return 'nada';
-    mesclarLeitura(atual, resp);
-    if (resp.transcricao) atual.transcricao = resp.transcricao;
-    if (resp.fonte) atual.fonte = resp.fonte;
-    if (resp.chave) atual.chaveNota = resp.chave;
-    const avisos = [avisosDaLeitura(resp)];
-    if (resp.falhas && resp.falhas.length) avisos.push(resp.falhas.join(' ') + ' Preencha você mesmo.');
-    atual.observacao = avisos.filter(Boolean).join(' ').slice(0, 500);
-    atual.resumoLeitura = resumoDaLeitura(resp);
-    atual.lerVoz = false;
-    atual.lerNota = false;
-    // V11: revisar só quando falta algo ou a leitura ficou em dúvida
-    const duvida = resp.duvida !== undefined ? !!resp.duvida || !!(resp.falhas && resp.falhas.length)
-      : !!(resp.aviso || resp.observacao || (resp.falhas && resp.falhas.length)); // servidor antigo: qualquer aviso
-    const revisar = duvida || valoresNaoBatem(atual) || (atual.tipo === 'abastecimento' && faltaNoAbastecimento(atual).length > 0);
-    atual.status = revisar ? 'revisar' : 'confirmado';
-    atual.autoIA = !revisar; // fica só neste celular: mostra o selo "✨ IA" até a pessoa abrir e salvar
-    atual.alteradoEm = Date.now();
-    atual.sync = 'pendente';
-    await Banco.gravar('registros', atual);
+    if (!atual || atual.excluirPendente || atual.status !== 'aguardando_ia') return 'nada';
+    const ids = (querVoz ? audios.map(a => a.id) : []).concat(querNota ? fotos.map(f => f.id) : []);
+    await concluirLeitura(atual, resp, ids, !!(querNota && qr));
     return 'lido';
   }
 
@@ -1050,7 +1120,7 @@ const Sync = (() => {
     pendentes, apagarLocal, apagarVeiculoLocal, estaRodando: () => rodando, calcularTerceiro,
     enviarTudoAgora, enviarVeiculo, guardarDaConta, restaurarDaConta, esperarParar, // v17: nada se perde
     // usados pelo formulário do abastecimento ("Lançar por voz" e "Ler nota do posto" na hora)
-    lerNotaPosto, blobParaBase64, avisosDaLeitura, lerAbastecimento, resumoDaLeitura,
+    lerNotaPosto, blobParaBase64, avisosDaLeitura, lerAbastecimento, resumoDaLeitura, marcarLendo, concluirLeituraSalva,
     faltaNoAbastecimento, valoresNaoBatem // V11
   };
 })();

@@ -1442,6 +1442,9 @@ const Veiculos = (() => {
       ia: new Set(modo === 'novo' ? [] : (r.lidosIA || [])),
       gps: null, localPendente: !!r.localPendente, localCoordenadas: r.localCoordenadas || '',
       lendo: '', msgLeitura: null, leituraAgora: null, relogio: null,
+      // v23: a IA lê em segundo plano, uma leva por vez, só o que ainda não foi lido (as fotos e os áudios lidos ficam marcados)
+      lidas: new Set(arquivos.filter(a => a.lido || (a.tipo === 'foto' && !r.lerNota) || (a.tipo === 'audio' && !r.lerVoz)).map(a => a.id)),
+      lidasAgora: new Set(), lendoIds: new Set(), lendoQr: false, qrLido: !!r.qrLido || (!r.lerNota && !!r.qrNota), lote: null, leituraManual: false,
       // valor do litro, litros e total: 'user' (digitado), 'ia' (lido pela IA), 'pre' (preço sugerido), 'calc' (calculado) ou 'vazio'
       calc: { precoLitro: 'vazio', litros: 'vazio', valor: 'vazio' },
       // compartilhado: quem não lançou (e não é o dono do veículo) só vê (V5)
@@ -2303,20 +2306,41 @@ const Veiculos = (() => {
     const lista = existentes.map(a => ({ chave: 'e:' + a.id, blob: a.blob || null, arquivoId: a.id }))
       .concat(VR.fotosNovas.map(f => ({ chave: 'n:' + f.id, blob: f.blob, arquivoId: '' })));
     App().listasVisor['vr-fotos'] = lista;
-    el.innerHTML = lista.map(x => App().miniatura(x.blob, x.chave)).join('') || '<small class="dica">Nenhuma foto ainda.</small>';
+    el.innerHTML = lista.map(x => comSituacao(App().miniatura(x.blob, x.chave), x.chave)).join('') || '<small class="dica">Nenhuma foto ainda.</small>';
     if ($('vr-bloco-fotos')) $('vr-bloco-fotos').classList.toggle('oculto', !lista.length);
     Rascunho.mudou(); // v17
     return lista.length;
   }
+  /** v23: a situação de cada foto do abastecimento (✓ lida, ⏳ lendo, ⏳ na fila, ☁️ aguarda). */
+  function situacaoFoto(id) {
+    if (!VR || VR.r.tipo !== 'abastecimento') return null;
+    if (!(VR.r.lerNota || VR.lendo || VR.lidasAgora.size)) return null; // abastecimento já lido antes: sem etiqueta
+    if (VR.lendoIds.has(id)) return { c: 'lendo', t: '⏳ lendo' };
+    if (VR.lidas.has(id)) return { c: 'ok', t: '✓ lida' };
+    if (VR.lendo) return { c: 'fila', t: '⏳ na fila' };
+    if (Sync.conexao() !== 'offline' && (Sync.automatico() || VR.leituraManual) && !VR.msgLeitura) return { c: 'fila', t: '⏳ na fila' };
+    return { c: 'nuvem', t: '☁️ aguarda' };
+  }
+  function comSituacao(html, chave) {
+    const id = String(chave).split(/:(.+)/)[1];
+    const st = situacaoFoto(id);
+    if (!st) return html;
+    const i = html.lastIndexOf('</div>');
+    const marca = `<span class="st-foto ${st.c}">${st.t}</span>`;
+    return (i >= 0 ? html.slice(0, i) + marca + html.slice(i) : html + marca).replace('class="foto"', `class="foto${st.c === 'lendo' ? ' lendo-agora' : ''}"`);
+  }
   async function removerFoto(chave) {
     const [tipo, id] = chave.split(/:(.+)/);
+    if (VR.lendoIds.has(id)) { toast('A IA está lendo esta foto agora. Espere um instante para apagar.'); return; }
     if (tipo === 'e') VR.removerIds.push(id);
     else VR.fotosNovas = VR.fotosNovas.filter(f => f.id !== id);
     VR.alterado = true;
-    const n = await renderFotos();
+    let n = await renderFotos();
     if (VR.r.tipo === 'abastecimento') {
       if (!VR.fotosNovas.some(f => f.qr) && tipo === 'n' && VR.r.qrNota && !VR.arquivos.some(a => a.tipo === 'foto' && !VR.removerIds.includes(a.id))) VR.r.qrNota = '';
       if (!n && VR.r.lerNota) { VR.r.lerNota = false; VR.r.qrNota = ''; }
+      if (VR.r.lerNota) atualizarPendencia(); // v23: a foto apagada era a única que faltava ler?
+      n = await renderFotos();
       renderIA();
     }
   }
@@ -2368,9 +2392,6 @@ const Veiculos = (() => {
     b.classList.remove('gravando');
     b.textContent = audiosAtuais().length ? '🎤 Gravar outro áudio' : '🎤 Gravar áudio';
   }
-  function travarBotoesLeitura(travar) {
-    ['vr-voz', 'vr-foto'].forEach((id) => { if ($(id)) $(id).disabled = travar; });
-  }
   /** Lista dos áudios: cada um dá para ouvir e (para quem pode alterar) apagar. */
   function renderAudios() {
     const el = $('vr-audios');
@@ -2391,7 +2412,7 @@ const Veiculos = (() => {
       }).join('') + '</div>';
   }
   async function removerAudio(chave) {
-    if (VR.lendo) return;
+    if (VR.lendoIds.has(String(chave).split(/:(.+)/)[1])) { toast('A IA está ouvindo este áudio agora. Espere um instante para apagar.'); return; }
     if (!(await App().confirmar('Apagar este áudio?', 'Apagar', 'Cancelar'))) return;
     if (!VR) return;
     const [tipo, id] = chave.split(/:(.+)/);
@@ -2399,6 +2420,7 @@ const Veiculos = (() => {
     else VR.audiosNovos = VR.audiosNovos.filter(a => a.id !== id);
     VR.alterado = true;
     if (!audiosAtuais().length && VR.r.lerVoz) VR.r.lerVoz = false;
+    if (VR.r.lerVoz) atualizarPendencia(); // v23
     renderAudios();
     atualizarBotaoVoz();
     renderIA();
@@ -2406,7 +2428,6 @@ const Veiculos = (() => {
 
   async function alternarGravacao() {
     if (Gravador.gravando()) { await pararGravacao(true); return; }
-    if (VR.lendo) return;
     if (!Gravador.suportado()) { toast('Este navegador não permite gravar áudio. Use o Chrome.', 4500); return; }
     try {
       await Gravador.iniciar();
@@ -2461,25 +2482,40 @@ const Veiculos = (() => {
     });
   }
 
-  async function adicionarFotosAbastecimento() {
-    if (VR.lendo || Gravador.gravando()) return;
-    const token = VR.token;
-    const escolha = await escolherFotos();
-    if (!escolha) return;
-    const novas = [];
-    if (escolha.modo === 'camera') await App().tirarFotos(novas, OPCOES_NOTA_POSTO);
-    else await App().adicionarFotos(escolha.input, novas, OPCOES_NOTA_POSTO);
-    if (!VR || VR.token !== token || !novas.length) return;
-    VR.fotosNovas.push(...novas);
-    const comQr = novas.find(f => f.qr);
-    if (comQr && !VR.r.qrNota) VR.r.qrNota = comQr.qr;
+  /** v23: cada foto entra na hora (a IA já começa a ler em segundo plano, enquanto a pessoa tira a próxima). */
+  function entrarFotoAbastecimento(token, foto) {
+    if (!VR || VR.token !== token) return;
+    VR.fotosNovas.push(foto);
+    if (foto.qr && !VR.r.qrNota) VR.r.qrNota = foto.qr;
     VR.alterado = true;
     VR.r.lerNota = true;
-    VR.leituraAgora = null;
-    VR.msgLeitura = null;
-    await renderFotos();
-    if (Sync.automatico()) lerAgora();
+    if (VR.msgLeitura && !VR.lendo) VR.msgLeitura = null;
+    renderFotos();
+    if (Sync.automatico() || VR.leituraManual) lerAgora();
     else renderIA();
+  }
+  async function adicionarFotosAbastecimento() {
+    if (Gravador.gravando()) return; // v23: a leitura não trava mais as fotos
+    const token = VR.token;
+    const aoUsar = (foto) => entrarFotoAbastecimento(token, foto);
+    const tituloFoto = () => {
+      const n = VR && VR.token === token ? fotosAtuais().length : 0;
+      return n ? `Foto ${n + 1} do abastecimento` : 'Foto do abastecimento';
+    };
+    if (!App().usaCameraDoCelular()) {
+      // v23: direto na câmera do app, com o botão "Galeria" e o "Usar e tirar outra" no recorte
+      await App().tirarFotos([], Object.assign({}, OPCOES_NOTA_POSTO, { galeria: true, outra: true, aoUsar, tituloFoto }));
+      return;
+    }
+    // câmera do próprio celular (não dá para pôr o botão "Galeria" dentro dela): a escolha continua
+    const escolha = await escolherFotos();
+    if (!escolha) return;
+    if (escolha.modo === 'camera') await App().tirarFotos([], Object.assign({}, OPCOES_NOTA_POSTO, { outra: true, aoUsar, tituloFoto }));
+    else {
+      const novas = [];
+      await App().adicionarFotos(escolha.input, novas, OPCOES_NOTA_POSTO);
+      novas.forEach(aoUsar);
+    }
   }
 
   function qrAtual() {
@@ -2558,56 +2594,125 @@ const Veiculos = (() => {
     atualizarAvisoKm();
   }
 
-  /** Lê agora todos os áudios e fotos juntos (no Wi-Fi é automático; nos dados móveis, só se a pessoa pedir). */
-  async function lerAgora() {
-    if (!VR || VR.lendo) return;
+  /** v23: o que ainda falta ler, fora o que está sendo lido agora. */
+  function naoLidos() {
+    const audios = VR.r.lerVoz ? audiosAtuais().filter(a => !VR.lidas.has(a.id) && !VR.lendoIds.has(a.id)) : [];
+    const fotos = VR.r.lerNota ? fotosAtuais().filter(f => !VR.lidas.has(f.id) && !VR.lendoIds.has(f.id)) : [];
+    const qr = VR.r.lerNota && !VR.qrLido && !VR.lendoQr ? qrAtual() : '';
+    return { audios, fotos, qr };
+  }
+  /** v23: "falta ler?" vem do que ainda não foi lido (as fotos e os áudios lidos ficam marcados). */
+  function atualizarPendencia() {
+    if (!VR || VR.r.tipo !== 'abastecimento') return;
+    const restaA = audiosAtuais().some(a => !VR.lidas.has(a.id));
+    const restaF = fotosAtuais().some(f => !VR.lidas.has(f.id)) || (!!qrAtual() && !VR.qrLido);
+    VR.r.lerVoz = restaA;
+    VR.r.lerNota = restaF;
+  }
+
+  /**
+   * Lê o que ainda não foi lido (no Wi-Fi é automático; nos dados móveis, só se a pessoa pedir).
+   * v23: em segundo plano, uma leva por vez: o que chega durante a leitura (mais fotos, outro áudio) vai na próxima leva.
+   * Nada trava: dá para tirar fotos, gravar áudio e salvar. Salvou no meio? A resposta vai para o abastecimento salvo.
+   */
+  async function lerAgora(manual) {
+    if (!VR) return;
+    if (manual === true) VR.leituraManual = true;
+    if (VR.lendo) return; // a leva que está sendo lida chama a próxima quando terminar
     const token = VR.token;
-    const audios = audiosAtuais();
-    const fotos = fotosAtuais();
-    const qr = qrAtual();
-    if (!audios.length && !fotos.length && !qr) { VR.r.lerVoz = false; VR.r.lerNota = false; renderIA(); return; }
-    VR.msgLeitura = null;
+    const { audios, fotos, qr } = naoLidos();
+    if (!audios.length && !fotos.length && !qr) { atualizarPendencia(); renderIA(); renderFotos(); return; }
+    const lote = {
+      regId: VR.r.id, token, salvo: false, qr: !!qr,
+      ids: audios.map(a => a.id).concat(fotos.map(f => f.id)), lerVoz: audios.length > 0, lerNota: fotos.length > 0 || !!qr
+    };
+    VR.lote = lote;
     VR.lendo = 'tudo';
-    travarBotoesLeitura(true);
+    lote.ids.forEach(id => VR.lendoIds.add(id));
+    VR.lendoQr = !!qr;
+    VR.msgLeitura = null;
+    Sync.marcarLendo(lote.regId, true);
     renderIA();
+    renderFotos();
+    let resp = null;
+    let erro = null;
     try {
-      const resp = await Sync.lerAbastecimento({
+      resp = await Sync.lerAbastecimento({
         audios: audios.map(a => ({ mime: a.mime || 'audio/webm', base64: () => base64DoArquivo(a) })),
         fotos: fotos.map(f => ({ mime: f.mime || 'image/jpeg', qr: !!f.qr, base64: () => base64DoArquivo(f) })),
-        qr, lerVoz: !!VR.r.lerVoz, lerNota: !!VR.r.lerNota
+        qr, lerVoz: lote.lerVoz, lerNota: lote.lerNota
       });
-      if (!VR || VR.token !== token) return; // a pessoa saiu da tela: a leitura fica para a sincronização
+    } catch (e) { erro = e; }
+    Sync.marcarLendo(lote.regId, false);
+    if (!VR || VR.token !== token) {
+      // a pessoa saiu da tela. Se salvou, a resposta vai para o abastecimento salvo (a IA não lê de novo);
+      // se não deu certo, as fotos continuam "por ler" e a sincronização lê depois
+      if (lote.salvo) {
+        if (resp) { try { await Sync.concluirLeituraSalva(lote.regId, resp, lote.ids, lote.qr); } catch (e) { /* a sincronização lê depois */ } }
+        App().agendarSync(1500);
+      }
+      return;
+    }
+    VR.lendo = '';
+    VR.lote = null;
+    lote.ids.forEach(id => VR.lendoIds.delete(id));
+    VR.lendoQr = false;
+    if (resp) {
       aplicarLeituraNoForm(resp);
-      VR.r.lerVoz = false;
-      VR.r.lerNota = false;
-      if (resp.transcricao) VR.r.transcricao = resp.transcricao;
-      if (resp.fonte) VR.r.fonte = resp.fonte;
+      lote.ids.forEach(id => { VR.lidas.add(id); VR.lidasAgora.add(id); });
+      if (lote.qr) VR.qrLido = true;
+      const ant = VR.leituraAgora;
+      if (resp.transcricao) VR.r.transcricao = ((ant && ant.transcricao ? ant.transcricao + ' · ' : '') + resp.transcricao).slice(0, 1500);
+      if (resp.fonte) VR.r.fonte = ant && VR.r.fonte ? Array.from(new Set(String(VR.r.fonte).split('+').concat(String(resp.fonte).split('+')))).join('+') : resp.fonte;
       if (resp.chave) VR.r.chaveNota = resp.chave;
       const avisos = [Sync.avisosDaLeitura(resp)];
       if (resp.falhas && resp.falhas.length) avisos.push(resp.falhas.join(' ') + ' Preencha você mesmo o que faltar.');
-      VR.r.resumoLeitura = Sync.resumoDaLeitura(resp);
-      VR.leituraAgora = { transcricao: resp.transcricao || '', avisos: avisos.filter(Boolean).join(' '), resumo: VR.r.resumoLeitura };
+      const resumo = Sync.resumoDaLeitura(resp);
+      VR.r.resumoLeitura = [ant && ant.resumo, resumo].filter(Boolean).join('; ');
+      VR.leituraAgora = {
+        transcricao: VR.r.transcricao || '',
+        avisos: [ant && ant.avisos, avisos.filter(Boolean).join(' ')].filter(Boolean).join(' '),
+        resumo: VR.r.resumoLeitura
+      };
       VR.r.observacao = VR.leituraAgora.avisos.slice(0, 500); // vai junto para o servidor (ex.: outros itens da nota)
-    } catch (e) {
-      if (!VR || VR.token !== token) return;
+    } else {
+      const e = erro;
       const { oque, lido, foi } = oQueFaltaLer();
       const guardado = `${maiuscula(oque)} ${foi === 'foram' ? 'ficam' : 'fica'} ${lido.replace('lid', 'guardad')}`; // "o áudio fica guardado", "as fotos ficam guardadas"
       if (e instanceof Api.ErroServidor && ['ia_falhou', 'dados_invalidos', 'arquivo_inexistente'].includes(e.codigo)) {
-        VR.r.lerVoz = false;
-        VR.r.lerNota = false;
+        lote.ids.forEach(id => VR.lidas.add(id)); // não adianta ler de novo
+        if (lote.qr) VR.qrLido = true;
         VR.msgLeitura = { classe: 'vermelho', texto: `<b>A IA não conseguiu ler ${oque}.</b> Preencha você mesmo.` };
       } else if (e instanceof Api.ErroServidor && e.codigo === 'ia_limite') {
         VR.msgLeitura = { texto: `<b>O limite gratuito da IA foi atingido agora.</b> ${guardado} e ${foi === 'foram' ? 'são' : 'é'} ${lido} mais tarde, na sincronização. Você pode salvar assim mesmo.` };
       } else if (e instanceof Api.ErroRede) {
-        VR.msgLeitura = { texto: `<b>Sem conexão com o servidor.</b> ${guardado} e ${foi === 'foram' ? 'são' : 'é'} ${lido} na próxima sincronização. Você pode salvar assim mesmo.` };
+        VR.msgLeitura = { rede: true, texto: `<b>Sem conexão com o servidor.</b> ${guardado} e ${foi === 'foram' ? 'são' : 'é'} ${lido} quando a internet voltar. Você pode salvar assim mesmo.` };
       } else {
         VR.msgLeitura = { texto: `<b>${esc(App().mensagemErroGeral(e))}</b> ${guardado} e ${foi === 'foram' ? 'são' : 'é'} ${lido} depois, na sincronização.` };
       }
     }
-    VR.lendo = '';
-    travarBotoesLeitura(false);
+    atualizarPendencia();
     renderIA();
+    renderFotos();
+    // chegou mais coisa enquanto a IA lia: a próxima leva
+    if (resp && (VR.r.lerVoz || VR.r.lerNota) && (Sync.automatico() || VR.leituraManual)) lerAgora();
   }
+
+  /** v23: a internet (ou o Wi-Fi) voltou com o abastecimento aberto: a IA lê sozinha o que estava esperando. */
+  function aoMudarConexao() {
+    setTimeout(() => {
+      if (!VR || !VR.token || !VR.r || VR.r.tipo !== 'abastecimento' || VR.somenteLeitura) return;
+      if (!$('tela-v-registro') || $('tela-v-registro').classList.contains('oculto')) return;
+      const espera = (VR.r.lerVoz || VR.r.lerNota) && !VR.lendo;
+      if (espera && Sync.conexao() !== 'offline' && (Sync.automatico() || VR.leituraManual) && (!VR.msgLeitura || VR.msgLeitura.rede)) {
+        VR.msgLeitura = null;
+        lerAgora();
+      } else if (!VR.lendo) { renderIA(); renderFotos(); }
+    }, 1500);
+  }
+  window.addEventListener('online', aoMudarConexao);
+  window.addEventListener('offline', aoMudarConexao);
+  try { if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', aoMudarConexao); } catch (e) { /* opcional */ }
 
   /** De onde vieram os dados de um abastecimento já lido. */
   function textoFonte(f) {
@@ -2628,7 +2733,16 @@ const Veiculos = (() => {
     const partes = [];
     let classe = '';
     if (VR.lendo) {
-      partes.push('<b>⏳ Lendo os áudios e as fotos…</b> A IA vai preencher só os campos que estão vazios.');
+      // v23: lendo em segundo plano (nada trava)
+      const ids = Array.from(VR.lendoIds);
+      const nF = fotosAtuais().filter(f => ids.includes(f.id)).length + (VR.lendoQr && !fotosAtuais().some(f => ids.includes(f.id)) ? 1 : 0);
+      const nA = audiosAtuais().filter(x => ids.includes(x.id)).length;
+      const o = [nF ? (nF > 1 ? `${nF} fotos` : '1 foto') : '', nA ? (nA > 1 ? `${nA} áudios` : 'o áudio') : ''].filter(Boolean).join(' e ') || 'a nota';
+      const { audios, fotos } = naoLidos();
+      const fila = audios.length + fotos.length;
+      partes.push(`<b>⏳ A IA está lendo ${o}</b>${fila ? ` (${fila} na fila)` : ''}.` +
+        (VR.leituraAgora && VR.leituraAgora.resumo ? ` Já leu: ${esc(VR.leituraAgora.resumo)}.` : '') +
+        ' <b>Pode continuar:</b> tire mais fotos, grave áudio ou salve. Ela preenche só os campos vazios.');
     } else if (pendente) {
       // v17: caixa neutra (o envio e a leitura ficam em segundo plano: no Wi-Fi, sozinhos)
       const { oque } = oQueFaltaLer();
@@ -2702,7 +2816,7 @@ const Veiculos = (() => {
 
   async function salvarRegistro() {
     if (!VR) return;
-    if (VR.lendo) { toast('Aguarde: a IA ainda está lendo.'); return; }
+    if (VR.lendo && !VR.lote) { toast('Aguarde: a IA ainda está lendo.'); return; } // a nota da oficina (manutenção)
     if (Gravador.gravando()) await pararGravacao(false); // o áudio é lido depois, na sincronização
     if (VR.somenteLeitura) return;
     if (VR.r.tipo === 'manutencao' && VR.totalAuto) atualizarItensMan(); // total em branco: vale a soma dos itens
@@ -2711,6 +2825,9 @@ const Veiculos = (() => {
     recalcularTres(null, { ignorarFoco: true }); // o campo calculado que estava sendo apagado volta
     lerCamposDoForm(r);
     const nFotos = VR.arquivos.filter(a => a.tipo === 'foto' && !VR.removerIds.includes(a.id)).length + VR.fotosNovas.length;
+    // v23: a IA ainda está lendo uma leva: salva já, e a resposta vai para o abastecimento salvo
+    const lendoLote = VR.lendo && VR.lote ? VR.lote : null;
+    if (lendoLote) { if (lendoLote.lerVoz) r.lerVoz = true; if (lendoLote.lerNota) r.lerNota = true; }
     const pendente = !!(r.lerVoz || r.lerNota);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(r.data)) { toast('Informe a data.'); return; }
     // campos obrigatórios (com áudio ou nota esperando a leitura, a IA ainda vai preencher)
@@ -2757,6 +2874,10 @@ const Veiculos = (() => {
     r.status = pendente ? 'aguardando_ia' : 'confirmado';
     r.lerVoz = !!r.lerVoz;
     r.lerNota = !!r.lerNota;
+    if (r.tipo === 'abastecimento') {
+      r.qrLido = !!VR.qrLido; // v23
+      r.lidaEmPartes = pendente && VR.lidasAgora.size > 0; // uma parte já foi lida aqui: a próxima leitura junta
+    }
     r.automaticos = pendente ? Array.from(VR.auto) : [];
     r.lidosIA = Array.from(VR.ia); // fica só neste celular (V6)
     if (VR.gps) { r.lat = VR.gps.lat; r.lng = VR.gps.lng; }
@@ -2778,10 +2899,15 @@ const Veiculos = (() => {
       // v17: o gasto, as fotos e os áudios vão juntos, numa gravação só (ou tudo, ou nada), gravada de verdade no celular
       const ops = [['registros', r]];
       const agora = Date.now();
+      const lido = (id) => r.tipo === 'abastecimento' && VR.lidas.has(id) && !VR.lendoIds.has(id); // v23: lidas pela IA nesta tela
       VR.fotosNovas.forEach((f, i) => ops.push(['arquivos', {
         id: f.id, lancamentoId: r.id, tipo: 'foto', mime: 'image/jpeg', blob: f.blob,
-        tamanho: f.blob.size, criadoEm: agora + i, enviado: false, qr: f.qr || ''
+        tamanho: f.blob.size, criadoEm: agora + i, enviado: false, qr: f.qr || '', lido: lido(f.id)
       }]));
+      // v23: as fotos e os áudios que já estavam aqui e foram lidos ficam marcados (a sincronização não lê de novo)
+      VR.arquivos.forEach((a) => {
+        if (!VR.removerIds.includes(a.id) && !a.lido && (a.tipo === 'foto' || a.tipo === 'audio') && lido(a.id)) ops.push(['arquivos', Object.assign({}, a, { lido: true })]);
+      });
       // v18: a nota da oficina (fotos, PDF ou XML) fica guardada com a manutenção
       (VR.notaOficina || []).forEach((a, i) => ops.push(['arquivos', {
         id: a.id, lancamentoId: r.id, tipo: a.tipo, mime: a.mime, blob: a.blob, nome: a.nome || '',
@@ -2790,7 +2916,7 @@ const Veiculos = (() => {
       // todos os áudios novos ficam guardados, na ordem em que foram gravados (V6)
       VR.audiosNovos.forEach((a, i) => ops.push(['arquivos', {
         id: a.id, lancamentoId: r.id, tipo: 'audio', mime: a.mime, blob: a.blob,
-        tamanho: a.blob.size, duracao: a.duracao, criadoEm: agora + i, enviado: false
+        tamanho: a.blob.size, duracao: a.duracao, criadoEm: agora + i, enviado: false, lido: lido(a.id)
       }]));
       for (const id of VR.removerIds) {
         const a = await Banco.obter('arquivos', id);
@@ -2805,7 +2931,10 @@ const Veiculos = (() => {
       if (document.body.contains(botao)) botao.disabled = false;
     }
     Rascunho.apagar(); // v17
-    if (pendente) {
+    if (lendoLote) lendoLote.salvo = true; // v23: a leitura que está em andamento vai para o abastecimento salvo
+    if (lendoLote) {
+      toast(`${t.salvo}. A IA termina de ler e preenche sozinha o que faltar.`, 4500);
+    } else if (pendente) {
       toast(`${t.salvo}. A IA preenche o resto sozinha.`, 4000); // v17: o envio e a leitura ficam em segundo plano
     } else {
       toastSalvo(VR.modo === 'revisar' ? `${t.nome} confirmado` : t.salvo);
@@ -3023,7 +3152,7 @@ const Veiculos = (() => {
       case 'vr-excluir': excluirRegistro(); break;
       case 'vr-voz': alternarGravacao(); break;
       case 'vr-foto': adicionarFotosAbastecimento(); break;
-      case 'vr-ler-agora': lerAgora(); break;
+      case 'vr-ler-agora': lerAgora(true); break;
       case 'vr-gps': capturarLocal(VR.token, true); break;
       // V12: lugares
       case 'vr-mudar-mapa': mudarLocalNoMapa(); break;

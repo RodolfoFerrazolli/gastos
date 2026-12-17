@@ -104,7 +104,8 @@ const Recorte = (() => {
     if (typeof travarZoomDaPagina === 'function') travarZoomDaPagina(false, 'recorte');
     document.body.classList.remove('sem-rolagem');
     // V8: tira a entrada do histórico (no "Repetir foto" ela fica para a câmera, que abre de novo)
-    if (!(resultado && resultado.acao === 'repetir') && window.App && App.fecharCamada) App.fecharCamada();
+    // v23: "Usar e tirar outra" também deixa a entrada para a câmera, que abre de novo
+    if (!(resultado && (resultado.acao === 'repetir' || resultado.acao === 'outra')) && window.App && App.fecharCamada) App.fecharCamada();
     if (erro) rejeitar(erro);
     else resolver(resultado);
   }
@@ -114,7 +115,7 @@ const Recorte = (() => {
    * {acao:'repetir'} (tirar a foto de novo), {acao:'descartar'} ou {acao:'voltar'} ("voltar" do Android).
    * Dá erro se o formato da imagem não for suportado.
    */
-  async function abrir(arquivo, { titulo = '', repetir = false, lerQr = false, ladoMaximo, qualidade } = {}) {
+  async function abrir(arquivo, { titulo = '', repetir = false, outra = false, lerQr = false, ladoMaximo, qualidade } = {}) {
     if (estado) fechar({ acao: 'voltar' });
     const img = await Fotos.carregar(arquivo);
     const qr = lerQr && typeof Qr !== 'undefined' ? Qr.ler(img).catch(() => null) : null;
@@ -122,6 +123,9 @@ const Recorte = (() => {
       estado = { img, sel: selInteira(), resolver, rejeitar, dw: 1, dh: 1, ox: 0, oy: 0, qr, ladoMaximo, qualidade };
       $('recorte-titulo').textContent = titulo || 'Recortar a foto';
       $('recorte-repetir').classList.toggle('oculto', !repetir);
+      $('recorte-outra').classList.toggle('oculto', !outra); // v23
+      $('recorte-outra').disabled = false;
+      document.querySelector('.recorte-botoes').classList.toggle('com-outra', !!outra);
       $('recorte-usar').disabled = false;
       $('recorte-usar').textContent = 'Usar foto';
       $('recorte').classList.remove('oculto');
@@ -151,26 +155,31 @@ const Recorte = (() => {
       estado.sel = selInteira();
       desenhar();
     };
-    $('recorte-usar').onclick = async () => {
-      if (!estado) return;
-      const { img, sel } = estado;
-      const sx = Math.round(sel.x0 * img.width);
-      const sy = Math.round(sel.y0 * img.height);
-      const sw = Math.max(1, Math.round((sel.x1 - sel.x0) * img.width));
-      const sh = Math.max(1, Math.round((sel.y1 - sel.y0) * img.height));
-      $('recorte-usar').disabled = true;
-      try {
-        const blob = await Fotos.exportar(img, sx, sy, Math.min(sw, img.width - sx), Math.min(sh, img.height - sy), estado.ladoMaximo, estado.qualidade);
-        let qr = null;
-        if (estado && estado.qr) {
-          $('recorte-usar').textContent = 'Procurando o QR Code…';
-          qr = await Promise.race([estado.qr, new Promise(ok => setTimeout(() => ok(null), 18000))]); // V7: a busca em pedaços pode levar mais tempo
-        }
-        fechar({ acao: 'usar', blob, qr });
-      } catch (e) {
-        fechar(null, e);
+    $('recorte-usar').onclick = () => usar('usar');
+    $('recorte-outra').onclick = () => usar('outra'); // v23: guarda esta (do jeito recortado) e abre a câmera para a próxima
+  }
+
+  /** "Usar foto" ou (v23) "Usar e tirar outra": exporta o pedaço recortado. */
+  async function usar(acao) {
+    if (!estado) return;
+    const { img, sel } = estado;
+    const sx = Math.round(sel.x0 * img.width);
+    const sy = Math.round(sel.y0 * img.height);
+    const sw = Math.max(1, Math.round((sel.x1 - sel.x0) * img.width));
+    const sh = Math.max(1, Math.round((sel.y1 - sel.y0) * img.height));
+    $('recorte-usar').disabled = true;
+    $('recorte-outra').disabled = true;
+    try {
+      const blob = await Fotos.exportar(img, sx, sy, Math.min(sw, img.width - sx), Math.min(sh, img.height - sy), estado.ladoMaximo, estado.qualidade);
+      let qr = null;
+      if (estado && estado.qr) {
+        $('recorte-usar').textContent = 'Procurando o QR Code…';
+        qr = await Promise.race([estado.qr, new Promise(ok => setTimeout(() => ok(null), 18000))]); // V7: a busca em pedaços pode levar mais tempo
       }
-    };
+      fechar({ acao, blob, qr });
+    } catch (e) {
+      fechar(null, e);
+    }
   }
 
   iniciar();

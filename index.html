@@ -252,6 +252,7 @@
 
       <label for="f-estab">Estabelecimento <small>(opcional)</small></label>
       <input id="f-estab" placeholder="Ex.: Restaurante Monte Sinai">
+      <div id="f-estab-nota" class="estab-nota oculto"></div>
       <!-- v21: a localização (tocar abre "Qual localização?") -->
       <label for="f-local">Localização</label>
       <button type="button" class="campo-posto vazio" id="f-local"></button>
@@ -668,6 +669,7 @@
       <div class="linha-botoes"><button class="botao pequeno" type="button" id="lu-mudar">🗺️ Mudar no mapa</button><button class="botao pequeno" type="button" id="lu-aqui">📍 Estou aqui agora</button></div>
       <label class="marcar"><input type="checkbox" id="lu-fav"> ⭐ Favorito (aparece primeiro na hora de lançar)</label>
       <div class="apelidos oculto" id="lu-apelidos"></div>
+      <div class="fichas oculto" id="lu-fichas"></div>
       <div class="rodape-form"><button class="botao primario grande" type="button" id="lu-salvar">Salvar</button></div>
       <div class="lu-acoes">
         <button class="botao" type="button" id="lu-juntar">🔗 Juntar com outra localização</button>
@@ -724,6 +726,7 @@
     <div class="recorte-botoes">
       <button id="recorte-girar" class="botao escuro" type="button">↻ Girar</button>
       <button id="recorte-inteira" class="botao escuro" type="button">Foto inteira</button>
+      <button id="recorte-outra" class="botao escuro claro oculto" type="button">📷 Usar e tirar outra</button>
       <button id="recorte-usar" class="botao primario" type="button">Usar foto</button>
     </div>
   </div>
@@ -761,7 +764,7 @@
     <div id="camera-msg" class="camera-msg oculto"></div>
     <button id="camera-zoom" class="camera-zoom oculto" type="button">1,0×</button>
     <div class="camera-baixo">
-      <span></span>
+      <span class="camera-vaga"><label id="camera-galeria" class="camera-galeria oculto" for="camera-galeria-input"><span class="q" aria-hidden="true">🖼️</span>Galeria</label></span>
       <button id="camera-disparo" class="camera-disparo" type="button" aria-label="Tirar foto"></button>
       <button id="camera-trocar" class="camera-botao oculto" type="button" aria-label="Trocar de câmera">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 6V3L8 7l4 4V8c2.76 0 5 2.24 5 5a5 5 0 0 1-8.66 3.4l-1.42 1.42A7 7 0 0 0 19 13c0-3.87-3.13-7-7-7zm-6.83.6L3.75 8.02A7 7 0 0 0 5 13H3l3.5 3.5L10 13H7a5 5 0 0 1 .17-6.4z"/></svg>
@@ -769,6 +772,7 @@
     </div>
   </div>
   <input type="file" accept="image/*" capture="environment" id="camera-sistema" class="invisivel" tabindex="-1" aria-hidden="true">
+  <input type="file" accept="image/*" multiple id="camera-galeria-input" class="invisivel" tabindex="-1" aria-hidden="true">
 
   <!-- ============ VISOR DE FOTOS ============ -->
   <div id="visor" class="visor oculto" role="dialog" aria-label="Foto">
