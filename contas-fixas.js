@@ -108,7 +108,7 @@ const ContasFixas = (() => {
     App().abrirDialogo('<div class="fundo-dialogo"><div class="dialogo cf-dialogo" role="dialog" aria-label="Conta fixa">' +
       `<h2>${novo ? '📌 Nova conta fixa' : '📌 ' + esc(c.nome)}</h2>` +
       `<label for="cf-nome">Nome</label><input id="cf-nome" maxlength="80" placeholder="Ex.: Aluguel" value="${esc(c.nome)}">` +
-      `<label for="cf-valor">Valor (R$)</label><input id="cf-valor" inputmode="decimal" placeholder="0,00" value="${c.valor != null ? Number(c.valor).toFixed(2).replace('.', ',') : ''}">` +
+      `<label for="cf-valor">Valor (R$)</label><input id="cf-valor" inputmode="decimal" data-num="2" placeholder="0,00" value="${c.valor != null ? Number(c.valor).toFixed(2).replace('.', ',') : ''}">` +
       '<label for="cf-dia">Todo dia</label><select id="cf-dia">' + dias.map(d => `<option value="${d}"${d === c.dia ? ' selected' : ''}>${d}</option>`).join('') + '</select>' +
       '<small class="dica">Se o mês não tiver esse dia (ex.: 31), fica no último dia do mês.</small>' +
       '<label for="cf-cat">Categoria</label><select id="cf-cat"></select>' +

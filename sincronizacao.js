@@ -25,7 +25,8 @@ const Sync = (() => {
     'enderecoMapa', // V12: o endereço do lugar marcado no mapa
     'ajusteAuto', // v18: o aviso do ajuste automático (a pessoa pode tirar)
     'audiosVoz', // v19: quantos áudios o lançamento por voz tem (o servidor espera todos chegarem)
-    'estabAprendido', 'catAprendida', 'fichaEsquecida']; // v23: o que o app preencheu sozinho (aprendido das notas); vendedor esquecido
+    'estabAprendido', 'catAprendida', 'fichaEsquecida', // v23: o que o app preencheu sozinho (aprendido das notas); vendedor esquecido
+    'online']; // v24: compra numa loja online (sem endereço)
   // Campos que só o servidor preenche
   const CAMPOS_SERVIDOR = ['endereco', 'participante', 'transcricao', 'observacaoIA', 'qtdFotos', 'temAudio', 'fonteDados', 'chaveNota',
     'enderecoDe', 'alteradoPor', 'cnpj', // V11: de onde veio o endereço; quem mexeu por último ("IA" = entrou direto: ✨)

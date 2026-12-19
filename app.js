@@ -1,6 +1,52 @@
 // =====================================================================
 //  APLICATIVO — telas e interações
 // =====================================================================
+// v24/v15: campos de valor e quantidade só aceitam números e uma vírgula ("." vira vírgula).
+// Vale para todo <input data-num="N"> (N = casas depois da vírgula; 0 = só números).
+(function () {
+  function limpar(txt, casas, colado, podeNeg) {
+    let s = String(txt == null ? '' : txt);
+    const neg = podeNeg && /^\s*-/.test(s);
+    if (colado) {
+      s = s.replace(/[R$\s]/g, '');
+      if (s.includes(',')) s = s.replace(/\./g, '');
+      else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); // "1.500" colado = mil e quinhentos
+    }
+    s = s.replace(/\./g, ',').replace(/[^\d,]/g, '');
+    if (casas <= 0) s = s.replace(/,/g, '');
+    const i = s.indexOf(',');
+    if (i >= 0) s = s.slice(0, i + 1) + s.slice(i + 1).replace(/,/g, '').slice(0, casas);
+    return (neg ? '-' : '') + s;
+  }
+  function aplicar(el, colado) {
+    const casas = Number(el.dataset.num || 0);
+    const antes = el.value;
+    const podeNeg = /^\s*-/.test(el.dataset.numAntes || ''); // um valor negativo que já existia (ex.: desconto) não perde o sinal
+    const novo = limpar(antes, casas, colado, podeNeg);
+    if (novo !== antes) {
+      let pos = el.selectionStart == null ? antes.length : el.selectionStart;
+      const vale = limpar(antes.slice(0, pos), casas, colado, podeNeg).length; // o cursor fica depois do mesmo número
+      el.value = novo;
+      try { pos = Math.min(vale, novo.length); el.setSelectionRange(pos, pos); } catch (e) { /* alguns tipos de campo */ }
+    }
+    el.dataset.numAntes = el.value;
+  }
+  document.addEventListener('focusin', (e) => { const el = e.target; if (el && el.matches && el.matches('input[data-num]')) el.dataset.numAntes = el.value; }, true);
+  document.addEventListener('beforeinput', (e) => {
+    const el = e.target;
+    if (!el || !el.matches || !el.matches('input[data-num]')) return;
+    if (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop') el.dataset.numColado = '1';
+  }, true);
+  document.addEventListener('input', (e) => {
+    const el = e.target;
+    if (!el || !el.matches || !el.matches('input[data-num]')) return;
+    const colado = el.dataset.numColado === '1' || e.inputType === 'insertFromPaste';
+    delete el.dataset.numColado;
+    aplicar(el, colado);
+  }, true);
+  window.SoNumeros = { limpar };
+})();
+
 (() => {
   const CATEGORIAS_PADRAO = ['Alimentação', 'Transporte', 'Hospedagem', 'Combustível', 'Passeios', 'Compras', 'Outros'];
   const MEIOS_PADRAO = ['Dinheiro', 'PIX', 'Débito', 'Crédito'];
@@ -43,6 +89,13 @@
   // Histórico das versões (o mais novo primeiro). Aparece em Configurações > "O que há de novo"
   // e abre sozinho uma vez depois de cada atualização.
   const NOVIDADES = [
+    { titulo: 'Versão 24', itens: [
+      '📷 <b>Câmera com lentes:</b> no lugar do botão de trocar a câmera, agora tem os botões das lentes de trás do seu celular (ex.: <b>0,6 · 1× · 3×</b>). A câmera abre sempre no 1×, e o zoom com dois dedos aparece no botão (ex.: 1,8×). As lentes encontradas ficam em Configurações › Câmera.',
+      '🔢 Nos campos de <b>valor e quantidade</b> só entram números e a vírgula. O ponto vira vírgula, e letras não fazem nada.',
+      '🌐 <b>Lojas online:</b> Mercado Livre, Amazon, Shopee e outras ficam <b>sem endereço</b> (antes pegavam o endereço de onde você lançou) e nunca aparecem como “Você está aqui”. Dá para <b>cadastrar como loja online</b> e ter a mesma loja física e online (ex.: duas Casas Bahia).',
+      '🔄 Quando a nota é lida, o <b>“Aguardando leitura”</b> muda sozinho na tela que estiver aberta.',
+      '📍 O lançamento mostra o <b>nome da localização</b> cadastrada (com a rua embaixo).'
+    ] },
     { titulo: 'Versão 23', itens: [
       '📷 <b>Lançar por foto</b> abre <b>direto na câmera</b>. Para escolher uma foto já tirada, toque em <b>🖼️ Galeria</b>, ao lado do botão de tirar a foto.',
       '✂️ No recorte, o botão novo <b>📷 Usar e tirar outra</b> guarda a foto do jeito que você recortou e já abre a câmera para a próxima (nota comprida, nota + comprovante...).',
@@ -1023,6 +1076,8 @@
       servidorAntigo: r.precisaWhatsapp === undefined
     });
     await Banco.gravarConfig('versaoVista', VERSAO_DO_APP); // quem acabou de entrar não precisa ver o "O que há de novo"
+    // v24: cliente novo neste celular: "Usar os dados móveis também" já vem marcado (quem já usava continua como estava)
+    try { if (!anterior && localStorage.getItem('dadosMoveis') === null) Sync.definirDadosMoveis(true); } catch (e) { /* opcional */ }
     if (r.listas && r.listas.categorias && r.listas.categorias.length) await Banco.gravarConfig('listas', r.listas);
     await Banco.gravarConfig('desde', 0);
     await Banco.apagar('config', 'ultimoErro');
@@ -2046,6 +2101,9 @@
     if (!cands.length) return null;
     const escolhido = cands.find(g => g.id === Form.lugarId);
     if (escolhido) return escolhido;
+    // v24: o lançamento é de loja online: a online com esse nome (ex.: Casas Bahia online e a física)
+    if (Form.l && Form.l.online === true) { const on = cands.find(g => g.online); if (on) return on; }
+    if (Form.l && Form.l.online === false && cands.some(g => !g.online)) cands = cands.filter(g => !g.online);
     const ref = Lugares.temPonto(Form.gps) ? Form.gps : (Form.l && Lugares.temPonto(Form.l) ? Form.l : null);
     if (cands.length > 1 && ref) {
       const perto = cands.filter(g => Lugares.temPonto(g)).sort((a, b) => Lugares.distancia(ref, a) - Lugares.distancia(ref, b))[0];
@@ -2087,7 +2145,7 @@
     let g = await lugarDoForm();
     if (Form.token !== token) return;
     // revisando/editando: o lançamento já tem o ponto dele e a localização com esse nome fica longe: mostra o do lançamento
-    if (g && Form.modo !== 'novo' && !Form.localEscolhido && Lugares.temPonto(l) && (!Lugares.temPonto(g) || Lugares.distancia(l, g) > 300)) g = null;
+    if (g && !g.online && Form.modo !== 'novo' && !Form.localEscolhido && Lugares.temPonto(l) && (!Lugares.temPonto(g) || Lugares.distancia(l, g) > 300)) g = null;
     Form.lugarId = g ? g.id : null;
     let ic = '📍';
     let titulo;
@@ -2097,7 +2155,8 @@
       ic = Lugares.infoCat(g.categoria).ic;
       titulo = g.nome;
       classe = 'conhecido';
-      if (Form.cadastradoAgora === 'gps' && Form.cadastradoId === g.id) linha = '📍 Cadastrada agora, com o GPS (da próxima vez já vem escolhida)';
+      if (g.online) { ic = '🌐'; linha = Form.cadastradoAgora === 'online' && Form.cadastradoId === g.id ? '🌐 Loja online, cadastrada agora (sem endereço)' : '🌐 Loja online · sem endereço'; } // v24
+      else if (Form.cadastradoAgora === 'gps' && Form.cadastradoId === g.id) linha = '📍 Cadastrada agora, com o GPS (da próxima vez já vem escolhida)';
       else if (Form.cadastradoAgora === 'mapa' && Form.cadastradoId === g.id) linha = '🗺️ Cadastrada agora, com o mapa (da próxima vez já vem escolhida)';
       else if (Form.detectado && Form.detectado.g.id === g.id) linha = ['📍 Você está aqui', Lugares.textoDistancia(Form.detectado.d), g.endereco].filter(Boolean).join(' · ');
       else if (Lugares.temPonto(g)) linha = g.endereco || (g.pontoAprendido ? '📍 aprendida pelo GPS dos seus lançamentos' : '📍 marcada no mapa');
@@ -2154,13 +2213,14 @@
     const aqui = Lugares.temPonto(Form.gps) ? Form.gps : null;
     const linha = (g) => {
       const info = Lugares.infoCat(g.categoria);
-      const l1 = Lugares.temPonto(g)
+      const l1 = g.online ? '<small class="on">🌐 Loja online · sem endereço</small>' // v24
+        : Lugares.temPonto(g)
         ? `<small>${esc([g.endereco, aqui ? Lugares.textoDistancia(Lugares.distancia(aqui, g)) : ''].filter(Boolean).join(' · ') || (g.pontoAprendido ? '📍 aprendida pelo GPS' : '📍 marcada no mapa'))}</small>`
         : `<small class="sem">⚠️ ainda não marcada no mapa${g.endereco ? ' · ' + esc(g.endereco) : ''}</small>`;
       const l2 = g.qtd ? `<small>${g.qtd === 1 ? '1 ' + info.um + ' · em ' + Lugares.dataBR(g.ultima) : g.qtd + ' ' + info.varios + ' · o último em ' + Lugares.dataBR(g.ultima)}</small>`
         : '<small>cadastrada por você</small>';
-      return `<button type="button" class="pf-lin${g.id === marcado ? ' marcado' : ''}" data-local-folha="${esc(g.id)}"${Form.modo === 'novo' && !Lugares.temPonto(g) ? ' data-pergunta="1"' : ''}>` +
-        `<span class="pf-ic" aria-hidden="true">${g.fav ? '⭐' : info.ic}</span><span class="pf-tx"><b>${esc(g.nome)}</b>${l1}${l2}</span>` +
+      return `<button type="button" class="pf-lin${g.id === marcado ? ' marcado' : ''}" data-local-folha="${esc(g.id)}"${Form.modo === 'novo' && !Lugares.temPonto(g) && !g.online ? ' data-pergunta="1"' : ''}>` +
+        `<span class="pf-ic" aria-hidden="true">${g.online ? '🌐' : g.fav ? '⭐' : info.ic}</span><span class="pf-tx"><b>${esc(g.nome)}</b>${l1}${l2}</span>` +
         (g.id === marcado ? '<span class="pf-ok" aria-hidden="true">✓</span>' : '') + '</button>';
     };
     const favs = todos.filter(g => g.fav);
@@ -2183,7 +2243,7 @@
         if (!g) return;
         await escolherLocalForm(g, true);
         // sem o ponto no mapa: "Você está no X agora?" (guarda pelo GPS)
-        if (Form.modo === 'novo' && !Lugares.temPonto(g)) {
+        if (Form.modo === 'novo' && !Lugares.temPonto(g) && !g.online) {
           const pos = await Lugares.talvezGuardarPonto(g);
           if (pos && Form.token === token) { Form.gps = pos; renderLocalForm(); }
         }
@@ -2208,6 +2268,7 @@
       op('gps', '📍', 'Cadastrar com GPS', 'usa onde o celular está agora (esteja lá)', 'primario') +
       op('mapa', '🗺️', 'Cadastrar com Mapa', 'você marca no mapa onde fica') +
       op('sem', '📝', 'Cadastrar sem marcar no mapa', 'só o nome; dá para marcar depois') +
+      op('online', '🌐', 'Cadastrar como loja online', 'compra pela internet: fica sem endereço', 'online') + // v24
       '<button class="botao" type="button" data-cad="voltar">Voltar</button></div></div></div>', () => { /* só fecha */ });
     const erro = (t) => { const e = $('cl-erro'); if (e) e.textContent = t; };
     setTimeout(() => { const c = $('cl-nome'); if (c && !c.value) c.focus(); }, 60);
@@ -2221,8 +2282,8 @@
         const catEsc = $('cl-cat').value || 'Outros';
         const cat = catEsc === 'Combustível' ? 'posto' : catEsc;
         const base = { id: '', nome, categoria: cat, endereco: '', lat: null, lng: null, cnpj: '', favorito: null, nomes: [], guardado: false };
-        const conferir = async (endereco, ponto) => {
-          const r = await Lugares.checarNovo({ nome, cat, endereco, ponto });
+        const conferir = async (endereco, ponto, online) => {
+          const r = await Lugares.checarNovo({ nome, cat, endereco, ponto, online: !!online });
           if (!r) return 'cadastrar';
           const resp = await Lugares.perguntarDuplicado(r, nome, INFO);
           if (resp === 'usar') { if (Form.token === token) escolherLocalForm(r.igual || r.parecido, true); return 'usou'; }
@@ -2237,9 +2298,17 @@
           Form.detectado = null;
           if (!$('f-cat').value && [...$('f-cat').options].some(o => o.value === catEsc)) $('f-cat').value = catEsc;
           await escolherLocalForm(g, true);
-          toastSalvo(como === 'sem' ? 'Cadastrada (sem marcar no mapa)' : 'Cadastrada');
+          toastSalvo(como === 'sem' ? 'Cadastrada (sem marcar no mapa)' : como === 'online' ? 'Loja online cadastrada' : 'Cadastrada');
           agendarSync(1500);
         };
+        if (k === 'online') { // v24: loja online: só o nome e a categoria (sem endereço e sem ponto)
+          fecharDialogo();
+          if (await conferir('', null, true) !== 'cadastrar') return;
+          const x = await Lugares.guardar(base, { pontoManual: false, online: true });
+          Lugares.invalidar();
+          await usar(x.id, 'online');
+          return;
+        }
         if (k === 'sem') {
           fecharDialogo();
           if (await conferir('', null) !== 'cadastrar') return;
@@ -2305,7 +2374,7 @@
     if (l.status === 'confirmado') { abrirVer({ tipo: 'lanc', id }); return; }
     await editarLancamento(id);
   }
-  async function editarLancamento(id) {
+  async function editarLancamento(id, empilhar = true) {
     const l = await Banco.obter('lancamentos', id);
     if (!l) return;
     Form.modo = (l.status === 'revisar' || l.status === 'erro_ia') ? 'revisar' : 'editar';
@@ -2317,7 +2386,7 @@
     Form.alterado = false;
     Form.token = novoId();
     await preencherForm();
-    mostrarTela('form');
+    mostrarTela('form', { empilhar });
     Rascunho.comecar(rascunhoForm()); // v17
   }
 
@@ -2466,13 +2535,13 @@
     if (i.unidade) div.dataset.unidade = i.unidade; // V10: kg, un… (vem da nota)
     if (i.auto) div.dataset.auto = '1'; // v18: incluído pelo app (taxa do garçom)
     if (i.nota) div.dataset.nota = String(i.nota); // v19: de qual nota é o item
-    const qtd = `<input class="i-qtd" inputmode="decimal" placeholder="Qtd" aria-label="Quantidade" value="${esc(qtdParaCampo(i.qtd))}">`;
+    const qtd = `<input class="i-qtd" inputmode="decimal" data-num="3" placeholder="Qtd" aria-label="Quantidade" value="${esc(qtdParaCampo(i.qtd))}">`;
     div.innerHTML = `<input class="i-nome" placeholder="Item" autocapitalize="sentences" value="${esc(i.nome || '')}">` +
       '<button type="button" aria-label="Remover item">✕</button>' +
       // v18: a unidade (L, kg) fica dentro da caixa da quantidade (antes ela empurrava as outras caixas)
       '<div class="item-calc">' + (comUn ? `<div class="qtd-un">${qtd}<span class="i-un">${esc(i.unidade)}</span></div>` : qtd) +
-      `<span>×</span><input class="i-unit" inputmode="decimal" placeholder="${i.unidade && i.unidade !== 'un' ? 'Preço do ' + esc(i.unidade) : 'Preço un.'}" aria-label="Preço de cada" value="${esc(unitParaCampo(i.unitario))}">` +
-      `<span>=</span><input class="i-valor" inputmode="decimal" placeholder="Valor" aria-label="Valor do item" value="${i.valor != null ? esc(valorParaCampo(i.valor)) : ''}"></div>` +
+      `<span>×</span><input class="i-unit" inputmode="decimal" data-num="3" placeholder="${i.unidade && i.unidade !== 'un' ? 'Preço do ' + esc(i.unidade) : 'Preço un.'}" aria-label="Preço de cada" value="${esc(unitParaCampo(i.unitario))}">` +
+      `<span>=</span><input class="i-valor" inputmode="decimal" data-num="2" placeholder="Valor" aria-label="Valor do item" value="${i.valor != null ? esc(valorParaCampo(i.valor)) : ''}"></div>` +
       (i.auto ? '<div class="i-auto">🤖 incluído pelo app</div>' : '');
     const q = div.querySelector('.i-qtd');
     const u = div.querySelector('.i-unit');
@@ -2763,10 +2832,14 @@
       }
     }
     if (Form.modo === 'revisar' || (aguardandoIA && completo)) l.status = 'confirmado';
-    if (Form.modo === 'novo' && Form.gps) Object.assign(l, Form.gps);
     // v21: a localização escolhida no campo "Localização" (ou reconhecida pelo GPS) vale: o ponto e o endereço dela
     const gLocal = l.estabelecimento ? await lugarDoForm() : null;
-    const usarLocal = gLocal && Lugares.temPonto(gLocal) && (Form.localEscolhido || Form.modo === 'novo' || !Lugares.temPonto(l));
+    // v24: loja online (a escolhida, ou uma conhecida como o Mercado Livre): sem endereço e sem ponto no mapa
+    const online = gLocal ? !!gLocal.online : !!(l.estabelecimento && Lugares.conhecidaOnline(l.estabelecimento) && l.online !== false);
+    if (online) Object.assign(l, { online: true, lat: null, lng: null, precisao: null, endereco: '', enderecoDe: '', enderecoMapa: '' });
+    else if (l.online === true) l.online = false;
+    if (Form.modo === 'novo' && Form.gps && !online) Object.assign(l, Form.gps);
+    const usarLocal = !online && gLocal && Lugares.temPonto(gLocal) && (Form.localEscolhido || Form.modo === 'novo' || !Lugares.temPonto(l));
     if (usarLocal) {
       Object.assign(l, { lat: gLocal.lat, lng: gLocal.lng, precisao: null });
       let end = gLocal.endereco || '';
@@ -2777,7 +2850,7 @@
       if (end) Object.assign(l, { endereco: end, enderecoDe: 'mapa', enderecoMapa: end });
     }
     // V12: o lugar pelo nome (o app aprende: um lugar só com esse nome usa o ponto dele; mais de um, pergunta qual)
-    if (!usarLocal && l.estabelecimento && (Form.modo === 'novo' || l.lat == null) && l.origem !== 'foto' && l.origem !== 'arquivo') {
+    if (!online && !usarLocal && l.estabelecimento && (Form.modo === 'novo' || l.lat == null) && l.origem !== 'foto' && l.origem !== 'arquivo') {
       const p = await Lugares.pontoPeloNome(l.estabelecimento, Lugares.catDeLanc(l), l.lat != null ? { lat: l.lat, lng: l.lng } : null);
       if (p === false) return; // voltou na pergunta: continua no formulário
       if (p) {
@@ -3537,6 +3610,7 @@
     if (!p || !p.token) { iniciarBoasVindas(motivoEntrada(p)); return; }
     renderConta(p);
     $('cfg-camera-sistema').checked = prefCameraSistema;
+    renderLentesCfg(); // v24
     // v18: dados móveis (o celular que não diz o tipo de internet vem marcado, com a explicação)
     $('cfg-dados-moveis').checked = Sync.usaDadosMoveis();
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -3554,6 +3628,22 @@
     toast(e.target.checked ? 'Pronto: o app envia sozinho também nos dados móveis.' : 'Pronto: o app envia sozinho só no Wi-Fi.');
     if (e.target.checked) agendarSync(800);
     atualizarIconeSync();
+  };
+  /** v24: Configurações › "Lentes encontradas" (o que a câmera do app identificou neste celular). */
+  async function renderLentesCfg() {
+    const g = await Camera.lentesGuardadas();
+    const t = $('cfg-lentes-txt');
+    if (!t) return;
+    if (!g || !Array.isArray(g.lentes)) { t.innerHTML = '📷 <b>Lentes:</b> abra a câmera do app uma vez para identificar.'; $('cfg-lentes-de-novo').classList.add('oculto'); return; }
+    const fat = [1].concat(g.lentes.map(l => l.fator)).filter((f, i, a) => a.indexOf(f) === i).sort((a, b) => a - b);
+    t.innerHTML = '📷 <b>Lentes encontradas:</b> ' + fat.map(f => esc(Camera.textoFator(f, true).replace(/^(0,\d)×$/, '$1'))).join(' · ') +
+      (fat.length === 1 ? ' <small>(o celular só libera a lente normal para o app)</small>' : '');
+    $('cfg-lentes-de-novo').classList.remove('oculto');
+  }
+  $('cfg-lentes-de-novo').onclick = async () => {
+    await Camera.esquecerLentes();
+    renderLentesCfg();
+    toast('Na próxima vez que você abrir a câmera do app, ele identifica as lentes de novo (aponte para algo com detalhes, como uma nota).', 5000);
   };
   $('cfg-camera-sistema').onchange = async (e) => {
     prefCameraSistema = e.target.checked;
@@ -3875,6 +3965,8 @@
       if (Veiculos.ehTela(telaAtual)) Veiculos.aoSincronizar();
       if (Grupos.ehTela(telaAtual)) Grupos.aoSincronizar();
       Lugares.invalidar(); // V12: os lugares aprendem com o que chegou
+      Lugares.corrigirOnline().catch(() => { /* opcional */ }); // v24: lançamentos de loja online ficam sem endereço
+      atualizarVerAberto().catch(() => { /* opcional */ }); // v24: a tela de ver aberta mostra o que chegou
       if (Lugares.ehTela(telaAtual)) Lugares.aoSincronizar();
       if (Radar.ehTela(telaAtual)) Radar.aoSincronizar(); // V15
       buscarPedidos();
@@ -4035,17 +4127,19 @@
    * Caixa "Abrir no mapa". V11: "de" diz de onde veio o lugar: 'nota' (endereço da loja impresso na nota: vale mais que o GPS,
    * que pode ser de onde a foto foi tirada), 'foto' (GPS de quando a foto foi tirada) ou '' (GPS ou o que foi escrito).
    */
-  function mapaHtml(lat, lng, endereco, nome, de) {
+  function mapaHtml(lat, lng, endereco, nome, de, lugarNome) {
     let temGps = lat != null && lng != null && isFinite(lat) && isFinite(lng);
     if (!temGps && !endereco) return '';
     const daNota = de === 'nota' && !!endereco;
     if (daNota) temGps = false; // o mapa procura o endereço da nota
     const texto = endereco || 'Localização registrada pelo GPS';
-    const origem = daNota ? 'endereço da nota' : de === 'nome' && !temGps ? 'procura pelo nome' : !temGps ? '' : de === 'mapa' ? 'marcado no mapa'
+    const origem = daNota ? 'endereço da nota' : de === 'nome' && !temGps ? 'procura pelo nome' : !temGps ? '' : de === 'mapa' ? (lugarNome ? 'localização cadastrada' : 'marcado no mapa')
       : de === 'lugar' ? 'lugar marcado' : de === 'foto' ? 'onde você estava quando tirou a foto (GPS)' : 'pelo GPS';
     const busca = daNota && nome && endereco.toLowerCase().indexOf(String(nome).toLowerCase()) < 0 ? nome + ', ' + endereco : endereco;
     return `<button class="ver-mapa" type="button" id="ver-mapa" data-lat="${temGps ? lat : ''}" data-lng="${temGps ? lng : ''}" data-end="${esc(busca || '')}" data-nome="${esc(nome || '')}">` +
-      `<span class="ic" aria-hidden="true">${de === 'nome' && !temGps ? '🔎' : '📍'}</span><span class="tx"><b>${esc(texto)}</b><small>Abrir no mapa${origem ? ` · <i>${esc(origem)}</i>` : ''}</small></span>` +
+      `<span class="ic" aria-hidden="true">${de === 'nome' && !temGps ? '🔎' : '📍'}</span><span class="tx">` +
+      (lugarNome ? `<b class="lugar-nome">${esc(lugarNome)}</b>${endereco ? `<span class="end">${esc(endereco)}</span>` : ''}` : `<b>${esc(texto)}</b>`) + // v24: o nome da localização cadastrada
+      `<small>Abrir no mapa${origem ? ` · <i>${esc(origem)}</i>` : ''}</small></span>` +
       `<span class="seta" aria-hidden="true">›</span></button>`;
   }
   function linkDoMapa({ lat, lng, endereco, nome }) {
@@ -4099,6 +4193,17 @@
       ? `<span class="na-nota">🧾 Na nota: <b>${esc(l.notaNome)}</b></span>` : '';
     return linhaVerHtml('Estabelecimento', l.estabelecimento, (l.estabAprendido ? ' <span class="ia-mark" title="Aprendido pelas notas">✨</span>' : '') + naNota);
   }
+  /** v24: a caixa do lugar no lançamento: loja online, ou o nome da localização cadastrada com a rua embaixo. */
+  async function caixaLocalVer(l) {
+    let g = null;
+    try { if (l.estabelecimento) g = (await Lugares.indice()).find(x => (x.usos || []).some(u => u.tipo === 'lanc' && u.id === l.id)) || null; } catch (e) { g = null; }
+    if (l.online === true || (g && g.online)) {
+      return '<div class="ver-online"><span class="ic" aria-hidden="true">🌐</span><span><b>Loja online</b>' +
+        '<small>Compra pela internet: fica sem endereço e sem ponto no mapa.</small></span></div>';
+    }
+    const nomeLugar = g && (Lugares.temPonto(l) || l.endereco) ? g.nome : '';
+    return mapaHtml(l.lat, l.lng, l.endereco, l.estabelecimento || descricaoLanc(l), deOndeEndereco(l), nomeLugar);
+  }
   async function htmlVerLancamento(id) {
     const l = await Banco.obter('lancamentos', id);
     if (!l || l.excluirPendente) return null;
@@ -4111,9 +4216,9 @@
       '<div class="ver-caixa">' + linhaVer('Data e hora', dataTxt) + linhaVerHtml('Categoria', l.categoria, l.catAprendida ? ' <span class="ia-mark" title="Aprendido pelas notas">✨</span>' : '') +
       linhaVer('Pagamento', l.meioPagamento) + linhaVer('Banco / titular', banco) + linhaEstabVer(l) + '</div>' +
       (l.estabAprendido ? `<div class="aprendido-caixa">✨ <b>Reconhecido pela nota.</b> Nas outras notas ${l.notaNome ? 'de <b>' + esc(l.notaNome) + '</b> ' : 'desta pessoa '}você usou <b>${esc(l.estabelecimento)}</b>${l.catAprendida ? ' (' + esc(l.categoria) + ')' : ''}. Se não for, toque no ✏️ e troque.</div>` : '') +
-      mapaHtml(l.lat, l.lng, l.endereco, l.estabelecimento || descricaoLanc(l), deOndeEndereco(l));
+      await caixaLocalVer(l);
     // V12: foto de um comprovante sem o endereço da loja: o mapa usa o GPS de onde a foto foi tirada (pode ser outro lugar)
-    if (deOndeEndereco(l) === 'foto' && l.lat != null) {
+    if (deOndeEndereco(l) === 'foto' && l.lat != null && !l.online) {
       corpo += '<div class="local-aviso"><span>A foto era de um comprovante sem o endereço da loja: o mapa mostra onde você estava quando tirou a foto. ' +
         'Tirou a foto depois, em outro lugar?</span><button class="botao pequeno" type="button" id="ver-corrigir-local">📍 Corrigir</button></div>';
     }
@@ -4159,6 +4264,47 @@
     return { titulo: 'Lançamento', sub: dataTxt, corpo, podeEditar: true, editar: () => editarLancamento(id) };
   }
   /** dados: { tipo: 'lanc' | 'reg' | 'gdesp', id } */
+  /** v24: o "retrato" do que está aberto na tela de ver (muda quando a leitura chega ou outro celular altera). */
+  async function assinaturaVer(dados) {
+    try {
+      const loja = dados.tipo === 'lanc' ? 'lancamentos' : dados.tipo === 'reg' ? 'registros' : dados.tipo === 'gdesp' ? 'gruposDespesas' : '';
+      if (!loja) return '';
+      const o = await Banco.obter(loja, dados.id);
+      if (!o) return 'x';
+      const c = Object.assign({}, o);
+      delete c.sync; delete c.srv; delete c.versaoBase;
+      const arqs = dados.tipo === 'gdesp' ? [] : (await Banco.porIndice('arquivos', 'lancamentoId', dados.id)).map(a => a.id + (a.remover ? '-' : '') + (a.blob ? 'b' : '')).sort();
+      return JSON.stringify(c) + '|' + arqs.join(',');
+    } catch (e) { return ''; }
+  }
+  /** v24: depois de sincronizar, a tela de ver se atualiza sozinha (ex.: "Aguardando leitura" vira a nota lida), sem sair do lugar. */
+  async function atualizarVerAberto() {
+    if (telaAtual === 'form') { await atualizarFormAguardando(); return; }
+    if (telaAtual !== 'ver' || !Ver.dados || $('dialogo').innerHTML.trim()) return;
+    const dados = Ver.dados;
+    const assin = await assinaturaVer(dados);
+    if (!assin || assin === Ver.assin || telaAtual !== 'ver' || Ver.dados !== dados) return;
+    const y = window.scrollY;
+    await abrirVer(dados, false);
+    if (telaAtual === 'ver') window.scrollTo(0, y);
+  }
+  /**
+   * v24: o formulário aberto de um lançamento "Aguardando leitura": quando a leitura chega, ele mostra a nota lida
+   * (se a pessoa ainda não mexeu em nada; se mexeu, só avisa, para não mudar o que ela está digitando).
+   */
+  async function atualizarFormAguardando() {
+    if (telaAtual !== 'form' || Form.modo === 'novo' || !Form.l || !Form.l.id || Form.l.status !== 'aguardando_ia' || $('dialogo').innerHTML.trim()) return;
+    const id = Form.l.id;
+    const agora = await Banco.obter('lancamentos', id);
+    if (!agora || agora.status === 'aguardando_ia' || telaAtual !== 'form' || !Form.l || Form.l.id !== id) return;
+    if (Form.alterado || (Form.fotosNovas || []).length) { toast('A nota foi lida. Salve o que mudou para ver o resultado da leitura.', 5000); Form.l.status = agora.status; return; }
+    Rascunho.apagar(); // a pessoa não mexeu: não fica rascunho
+    if (agora.status === 'confirmado') { await abrirVer({ tipo: 'lanc', id }, false); toast('A nota foi lida.', 3000); return; } // como quando abre de novo
+    const y = window.scrollY;
+    await editarLancamento(id, false);
+    if (telaAtual === 'form') window.scrollTo(0, y);
+    toast('A nota foi lida: confira.', 3000);
+  }
   async function abrirVer(dados, empilhar = true) {
     let r = null;
     liberarUrls(); // V11: antes era chamado depois de montar a tela e as miniaturas apareciam quebradas
@@ -4174,6 +4320,7 @@
       return false;
     }
     Ver.dados = dados;
+    Ver.assin = await assinaturaVer(dados); // v24: para redesenhar sozinha quando o que está aberto mudar
     Ver.editar = r.editar;
     $('ver-titulo').textContent = r.titulo;
     $('ver-sub').textContent = r.sub || '';

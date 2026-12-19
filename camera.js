@@ -245,7 +245,9 @@ const Camera = (() => {
       if (!estado) return;
       await lembrar();
     }
-    $('camera-trocar').classList.toggle('oculto', estado.traseiras.length < 2);
+    estado.principal = idAtual(); // v24: a câmera do 1× (abre sempre nela)
+    await prepararLentes();
+    if (!estado) return;
     $('camera-disparo').disabled = false;
     mostrarDica();
     prepararRecursos();
@@ -284,7 +286,7 @@ const Camera = (() => {
       '<button class="botao escuro" type="button" id="camera-cancelar">Cancelar</button>';
     msg.classList.remove('oculto');
     $('camera-disparo').classList.add('oculto');
-    $('camera-trocar').classList.add('oculto');
+    $('camera-lentes').classList.add('oculto');
     $('camera-lanterna').classList.add('oculto');
     $('camera-carregando').classList.add('oculto');
     $('camera-cancelar').onclick = () => fechar(null);
@@ -299,14 +301,14 @@ const Camera = (() => {
       $('camera-galeria').classList.toggle('oculto', !galeria); // v23: o botão "Galeria" dentro da câmera
       estado = {
         stream: null, track: null, resolver, luz: 'testar', lanterna: false, flash: false,
-        ocupado: false, cap: {}, fotoCap: null, traseiras: [], relogios: {}
+        ocupado: false, cap: {}, fotoCap: null, traseiras: [], relogios: {}, lentes: [], lente: 0, modoLente: '', principal: ''
       };
       $('camera-titulo').textContent = titulo || 'Foto da nota';
       $('camera-msg').classList.add('oculto');
       $('camera-disparo').classList.remove('oculto');
       $('camera-disparo').disabled = true;
       $('camera-lanterna').classList.add('oculto');
-      $('camera-trocar').classList.add('oculto');
+      $('camera-lentes').classList.add('oculto');
       $('camera-carregando').classList.add('oculto');
       $('camera-dica').classList.add('oculto');
       $('camera-foco').classList.add('oculto');
@@ -514,10 +516,10 @@ const Camera = (() => {
 
   function explicarSemLuz() {
     const msg = $('camera-msg');
-    const varias = estado.traseiras.length > 1;
+    const varias = (estado.lentes || []).length > 1;
     msg.innerHTML = '<p><b>O flash não está liberado para o app neste celular.</b></p>' +
       '<p>Se precisar de luz, use a câmera do próprio celular (ela tem o flash)' +
-      (varias ? ', ou toque em <b>🔄</b> para testar outra câmera de trás' : '') + '.</p>' +
+      (varias ? ', ou toque em outra lente (os botões acima do botão de tirar a foto)' : '') + '.</p>' +
       '<p class="pequeno">Dica: para usar sempre a câmera do celular, vá em Configurações → Câmera.</p>' +
       '<label class="botao primario" for="camera-sistema">📷 Usar a câmera do celular</label>' +
       '<button class="botao escuro" type="button" id="camera-continuar">Continuar aqui</button>';
@@ -590,7 +592,7 @@ const Camera = (() => {
 
   async function focarEm(ev) {
     if (!estado || !estado.track || estado.ocupado) return;
-    if (ev.target.closest('button, label, .camera-msg, .camera-topo, .camera-baixo, .camera-zoom')) return;
+    if (ev.target.closest('button, label, .camera-msg, .camera-topo, .camera-baixo, .camera-zoom, .camera-lentes')) return;
     if (Date.now() - pincaEm < 400) return; // acabou de usar a pinça
     const v = $('camera-video');
     const vw = v.videoWidth;
@@ -633,30 +635,256 @@ const Camera = (() => {
   }
 
   // ------------------------------------------------------------------
-  //  Trocar de câmera (quando o celular tem mais de uma atrás)
+  //  v24: LENTES (0,6 · 1× · 3×…) no lugar do "trocar de câmera".
+  //  1) Se a câmera principal aceita zoom abaixo de 1, o próprio celular troca de lente pelo zoom.
+  //  2) Senão, usa as outras câmeras de trás que o celular libera: na primeira vez o app compara a imagem
+  //     de cada uma com a do 1× para saber se ela é mais aberta (0,6) ou mais fechada (3×) e guarda.
+  //  Lente que não abre ou que mostra a mesma imagem do 1× não ganha botão. Sempre abre no 1×.
   // ------------------------------------------------------------------
-  async function trocarCamera() {
-    if (!estado || estado.ocupado || estado.traseiras.length < 2) return;
+  const CHAVE_LENTES = 'lentesCamera'; // { assinatura, lentes: [{ deviceId, fator }], em }
+  const MAX_LENTES = 4;
+
+  function arredondarFator(f) {
+    if (f < 0.95) return Math.max(0.3, Math.round(f * 10) / 10);
+    if (f >= 5.5) return [6, 8, 10, 15].reduce((m, x) => (Math.abs(Math.log(x / f)) < Math.abs(Math.log(m / f)) ? x : m), 10); // zoom grande: medida menos precisa
+    return Math.max(2, Math.round(f));
+  }
+  function textoFator(f, ativo) {
+    const t = Number.isInteger(Math.round(f * 10) / 10) ? String(Math.round(f)) : (Math.round(f * 10) / 10).toFixed(1).replace('.', ',');
+    if (ativo) return t + '×';
+    return f < 1 ? t : (f === 1 ? '1' : t + '×');
+  }
+
+  /** Uma cópia pequena, em tons de cinza, do quadro atual do vídeo (no formato 4:3, do meio). */
+  function quadroCinza(W = 128, H = 96, perto = 1) {
+    const v = $('camera-video');
+    const vw = v.videoWidth;
+    const vh = v.videoHeight;
+    if (!vw || !vh) return null;
+    let sw = vw;
+    let sh = vw * H / W;
+    if (sh > vh) { sh = vh; sw = vh * W / H; }
+    sw /= perto; sh /= perto; // "perto": só o meio, aumentado (para medir lentes de zoom grande)
+    const c = document.createElement('canvas');
+    c.width = W; c.height = H;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, W, H);
+    const d = ctx.getImageData(0, 0, W, H).data;
+    const g = new Float32Array(W * H);
+    for (let k = 0; k < W * H; k++) g[k] = d[k * 4] * 0.3 + d[k * 4 + 1] * 0.59 + d[k * 4 + 2] * 0.11;
+    c.width = c.height = 0;
+    return { g, W, H };
+  }
+  /** Amostra (bilinear) a imagem nas coordenadas x, y. */
+  function amostra(q, x, y) {
+    const { g, W, H } = q;
+    if (x < 0 || y < 0 || x > W - 1 || y > H - 1) return NaN;
+    const x0 = Math.floor(x); const y0 = Math.floor(y);
+    const x1 = Math.min(W - 1, x0 + 1); const y1 = Math.min(H - 1, y0 + 1);
+    const fx = x - x0; const fy = y - y0;
+    return (g[y0 * W + x0] * (1 - fx) + g[y0 * W + x1] * fx) * (1 - fy) + (g[y1 * W + x0] * (1 - fx) + g[y1 * W + x1] * fx) * fy;
+  }
+  /**
+   * Quanto a imagem B é maior (s > 1, mais fechada) ou menor (s < 1, mais aberta) que a A, perto do meio.
+   * Testa vários tamanhos e pequenos deslocamentos (as lentes ficam a 1-2 cm uma da outra) e fica com o que mais combina.
+   */
+  function medirEscala(A, B) {
+    const W = A.W; const H = A.H;
+    const pts = [];
+    for (let y = Math.round(H * 0.2); y < H * 0.8; y += 2) for (let x = Math.round(W * 0.2); x < W * 0.8; x += 2) pts.push([x, y]);
+    const cx = (W - 1) / 2; const cy = (H - 1) / 2;
+    function ncc(s, dx, dy) {
+      // o ponto (x, y) da B corresponde ao ponto do meio + (x - meio)/s da A
+      let n = 0; let sa = 0; let sb = 0; let saa = 0; let sbb = 0; let sab = 0;
+      for (const [x, y] of pts) {
+        const a = amostra(A, cx + (x - cx) / s + dx, cy + (y - cy) / s + dy);
+        if (Number.isNaN(a)) continue;
+        const b = B.g[y * W + x];
+        n++; sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b;
+      }
+      if (n < pts.length * 0.3) return -1;
+      const va = saa - sa * sa / n; const vb = sbb - sb * sb / n;
+      if (va < n * 25 || vb < n * 25) return -1; // imagem lisa demais: não dá para medir
+      return (sab - sa * sb / n) / Math.sqrt(va * vb);
+    }
+    const escalas = [];
+    for (let s = 0.35; s < 0.97; s *= 1.04) escalas.push(s);
+    escalas.push(1);
+    for (let s = 1.06; s < 7; s *= 1.06) escalas.push(s);
+    let melhor = { s: 1, r: -1 };
+    for (const s of escalas) {
+      const passo = Math.max(1, Math.round(W * 0.03));
+      const lim = Math.round(W * 0.12 / Math.max(1, s)); // o deslocamento (em pontos da A)
+      for (let dy = -lim; dy <= lim; dy += passo) {
+        for (let dx = -lim; dx <= lim; dx += passo) {
+          const r = ncc(s, dx, dy);
+          if (r > melhor.r) melhor = { s, r, dx, dy };
+        }
+      }
+    }
+    // refina perto do melhor
+    for (let k = 0; k < 2; k++) {
+      const base = melhor;
+      for (const f of [0.97, 0.985, 1.015, 1.03]) {
+        for (let dy = base.dy - 2; dy <= base.dy + 2; dy++) for (let dx = base.dx - 2; dx <= base.dx + 2; dx++) {
+          const r = ncc(base.s * f, dx, dy);
+          if (r > melhor.r) melhor = { s: base.s * f, r, dx, dy };
+        }
+      }
+    }
+    return melhor;
+  }
+
+  async function quadroEstavel() {
+    await esperar(700); // a câmera nova acerta a luz e o foco
+    const v = $('camera-video');
+    for (let k = 0; k < 10 && estado && !(v.videoWidth && v.readyState >= 2); k++) await esperar(150);
+    await proximoQuadro(v);
+    return estado ? quadroCinza() : null;
+  }
+  const PERTO = 3.5;
+
+  /** Mede as outras câmeras de trás comparando com o quadro do 1×. Volta para o 1× no fim. */
+  async function identificarLentes(outras) {
+    const ref = await quadroEstavel();
+    if (!ref || !estado) return null;
+    const refPerto = quadroCinza(128, 96, PERTO); // o meio do 1× aumentado: mede melhor as lentes de 3×, 5×, 10×
+    const achadas = [];
+    let confiavel = true;
+    for (const d of outras) {
+      if (!estado) return null;
+      let ok = false;
+      try { ok = await trocarPara(d.deviceId); } catch (e) { ok = false; }
+      if (!estado) return null;
+      if (!ok || idAtual() !== d.deviceId) continue; // não abriu (o app voltou para a padrão)
+      const q = await quadroEstavel();
+      if (!q) continue;
+      let m = medirEscala(ref, q);
+      if (refPerto && (m.s > 2.2 || m.r < 0.6)) {
+        const p2 = medirEscala(refPerto, q); // escala em relação ao meio aumentado
+        if (p2.r > m.r && p2.s * PERTO > 2) m = { s: p2.s * PERTO, r: p2.r };
+      }
+      if (m.r < 0.45) { confiavel = false; continue; } // a imagem não deu para comparar (lisa ou mexeu)
+      const f = m.s;
+      if (f > 0.87 && f < 1.15) continue; // a mesma lente (ou quase): não ganha botão
+      achadas.push({ deviceId: d.deviceId, fator: arredondarFator(f), medido: Math.round(f * 100) / 100 });
+    }
+    if (!estado) return null;
+    if (idAtual() !== estado.principal) { try { await trocarPara(estado.principal); } catch (e) { /* segue na que abriu */ } }
+    return { lentes: achadas, confiavel };
+  }
+
+  async function prepararLentes() {
+    if (!estado || !estado.track) return;
+    const track = estado.track;
+    let cap = {};
+    try { cap = track.getCapabilities ? (track.getCapabilities() || {}) : {}; } catch (e) { cap = {}; }
+    const lista = [{ fator: 1, deviceId: estado.principal }];
+    const z = cap.zoom;
+    if (z && typeof z.min === 'number' && z.min < 0.95) {
+      // 1) o celular troca de lente pelo zoom (como na câmera dele)
+      estado.modoLente = 'zoom';
+      lista.unshift({ fator: Math.round(z.min * 10) / 10, zoom: z.min });
+      lista.forEach((l) => { if (l.fator === 1) l.zoom = 1; });
+      try { await Banco.gravarConfig(CHAVE_LENTES, { assinatura: 'zoom', modo: 'zoom', lentes: [{ fator: lista[0].fator }], em: Date.now() }); } catch (e) { /* opcional */ }
+    } else {
+      estado.modoLente = 'camera';
+      const outras = (estado.traseiras || []).filter(d => d.deviceId !== estado.principal);
+      if (outras.length) {
+        const assinatura = estado.traseiras.map(d => d.deviceId).sort().join('|');
+        let guardado = null;
+        try { guardado = await Banco.lerConfig(CHAVE_LENTES, null); } catch (e) { guardado = null; }
+        let lentes = guardado && guardado.assinatura === assinatura ? guardado.lentes : null;
+        if (!lentes) {
+          $('camera-carregando').textContent = 'Identificando as lentes…';
+          $('camera-carregando').classList.remove('oculto');
+          let r = null;
+          try { r = await identificarLentes(outras); } finally {
+            $('camera-carregando').classList.add('oculto');
+            $('camera-carregando').textContent = 'Preparando a câmera…';
+          }
+          if (!estado) return;
+          if (r) {
+            lentes = r.lentes;
+            // só guarda quando deu para comparar todas (senão tenta de novo na próxima vez)
+            if (r.confiavel) { try { await Banco.gravarConfig(CHAVE_LENTES, { assinatura, lentes, em: Date.now() }); } catch (e) { /* opcional */ } }
+          }
+        }
+        (lentes || []).forEach(l => lista.push({ fator: l.fator, deviceId: l.deviceId }));
+      } else {
+        try { await Banco.gravarConfig(CHAVE_LENTES, { assinatura: 'uma', lentes: [], em: Date.now() }); } catch (e) { /* opcional */ }
+      }
+    }
+    if (!estado) return;
+    // uma lente por número (a primeira), da mais aberta para a mais fechada, no máximo 4
+    const vistos = new Set();
+    estado.lentes = lista.sort((a, b) => a.fator - b.fator).filter((l) => { const k = String(l.fator); if (vistos.has(k)) return false; vistos.add(k); return true; });
+    if (estado.lentes.length > MAX_LENTES) {
+      const um = estado.lentes.find(l => l.fator === 1);
+      const resto = estado.lentes.filter(l => l !== um);
+      const abertas = resto.filter(l => l.fator < 1).slice(-1);
+      const fechadas = resto.filter(l => l.fator > 1).slice(0, MAX_LENTES - 1 - abertas.length);
+      estado.lentes = abertas.concat([um], fechadas);
+    }
+    estado.lente = estado.lentes.findIndex(l => l.fator === 1);
+    renderLentes();
+  }
+
+  function renderLentes() {
+    const box = $('camera-lentes');
+    if (!estado || !estado.lentes.length) { box.classList.add('oculto'); return; }
+    const z = estado.zoom || 1;
+    box.innerHTML = estado.lentes.map((l, i) => {
+      const ativo = i === estado.lente;
+      const efetivo = ativo ? l.fator * z : l.fator;
+      return `<button type="button" class="${ativo ? 'on' : ''}" data-lente="${i}" aria-pressed="${ativo}" aria-label="Lente ${textoFator(efetivo, true)}">${textoFator(efetivo, ativo)}</button>`;
+    }).join('');
+    box.classList.remove('oculto');
+  }
+
+  async function escolherLente(i) {
+    if (!estado || estado.ocupado) return;
+    const l = estado.lentes[i];
+    if (!l) return;
+    if (i === estado.lente) { aplicarZoom(1); return; } // a lente que já está: volta para o normal (sem a pinça)
     estado.ocupado = true;
     $('camera-disparo').disabled = true;
     $('camera-msg').classList.add('oculto');
-    const lista = estado.traseiras;
-    const atual = lista.findIndex(d => d.deviceId === idAtual());
-    const proxima = (atual + 1) % lista.length;
+    aplicarZoom(1);
     try {
-      await trocarPara(lista[proxima].deviceId);
+      if (estado.modoLente === 'zoom') {
+        try { await estado.track.applyConstraints({ advanced: [{ zoom: l.zoom != null ? l.zoom : l.fator }] }); } catch (e) { /* segue */ }
+        if (!estado) return;
+        estado.lente = i;
+      } else {
+        const ok = await trocarPara(l.deviceId);
+        if (!estado) return;
+        if (ok && idAtual() === l.deviceId) estado.lente = i;
+        else {
+          // não abriu: some o botão desta lente e volta para o 1×
+          estado.lentes.splice(i, 1);
+          if (idAtual() !== estado.principal) await trocarPara(estado.principal);
+          estado.lente = estado.lentes.findIndex(x => x.fator === 1);
+          aviso('Essa lente não abriu aqui.', 2200);
+        }
+      }
     } catch (e) {
       if (estado) { pararStream(); mostrarErro(e); }
       return;
     }
     if (!estado) return;
-    await lembrar();
-    if (!estado) return;
-    const agora = lista.findIndex(d => d.deviceId === idAtual());
-    aviso(`Câmera ${(agora < 0 ? proxima : agora) + 1} de ${lista.length}`, 2000);
+    renderLentes();
     estado.ocupado = false;
     $('camera-disparo').disabled = false;
-    prepararRecursos();
+    if (estado.modoLente !== 'zoom') prepararRecursos();
+  }
+
+  /** v24: Configurações › "Lentes encontradas" e "Identificar de novo". */
+  async function lentesGuardadas() {
+    try { return await Banco.lerConfig(CHAVE_LENTES, null); } catch (e) { return null; }
+  }
+  async function esquecerLentes() {
+    try { await Banco.gravarConfig(CHAVE_LENTES, null); } catch (e) { /* opcional */ }
   }
 
   // ------------------------------------------------------------------
@@ -676,11 +904,13 @@ const Camera = (() => {
     const v = $('camera-video');
     if (v) v.style.transform = z > 1 ? `scale(${z})` : '';
     const p = $('camera-zoom');
+    const comLentes = !!(estado && estado.lentes && estado.lentes.length);
     if (p) {
       p.textContent = textoZoom(z);
-      p.classList.toggle('oculto', z === 1);
+      p.classList.toggle('oculto', z === 1 || comLentes);
       p.setAttribute('aria-label', z === 1 ? '' : `Zoom ${textoZoom(z)}. Toque para voltar ao normal`);
     }
+    if (comLentes) renderLentes(); // v24: o botão da lente mostra o zoom (ex.: 1,8×)
   }
 
   function distancia(t) {
@@ -746,7 +976,11 @@ const Camera = (() => {
     $('camera-fechar').onclick = () => fechar(null);
     $('camera-disparo').onclick = () => capturar();
     $('camera-lanterna').onclick = () => alternarLuz();
-    $('camera-trocar').onclick = () => trocarCamera();
+    $('camera-lentes').addEventListener('click', (ev) => { // v24
+      ev.stopPropagation();
+      const b = ev.target.closest('[data-lente]');
+      if (b) escolherLente(Number(b.dataset.lente));
+    });
     $('camera').addEventListener('click', (ev) => { focarEm(ev); });
     // v23: "Galeria" dentro da câmera: fecha a câmera e devolve as fotos escolhidas (a entrada do histórico fica para o recorte)
     $('camera-galeria').addEventListener('click', (ev) => ev.stopPropagation());
@@ -791,5 +1025,6 @@ const Camera = (() => {
   }
 
   iniciar();
-  return { abrir, abrirSistema, suportada, aberta: () => !!estado, cancelar: () => fechar(null), esquecerEscolha, travarZoomDaPagina, recortarCentro };
+  return { abrir, abrirSistema, suportada, aberta: () => !!estado, cancelar: () => fechar(null), esquecerEscolha, travarZoomDaPagina, recortarCentro,
+    lentesGuardadas, esquecerLentes, textoFator, _medirEscala: medirEscala, _lentes: () => (estado ? estado.lentes.map(l => l.fator) : null) }; // v24
 })();

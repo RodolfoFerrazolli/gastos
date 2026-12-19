@@ -688,8 +688,8 @@ const RelLanc = (() => {
             `<div class="rel-chips${n ? '' : ' semnada'}" data-grupo="${k}">` + lista.map(v => `<button type="button" class="${sel[k].has(v) ? 'on' : ''}" data-v="${esc(v)}" aria-pressed="${sel[k].has(v)}">${esc(v)}</button>`).join('') + '</div>';
         }).join('') +
         '<div class="ff-cab"><div class="ff-sec">Valor<span class="cont">· opcional</span></div></div>' +
-        `<div class="periodo"><div><label for="rl-vmin">A partir de</label><input id="rl-vmin" inputmode="decimal" placeholder="R$ 0,00" value="${E.filtros.vmin != null ? String(E.filtros.vmin).replace('.', ',') : ''}"></div>` +
-        `<div><label for="rl-vmax">Até</label><input id="rl-vmax" inputmode="decimal" placeholder="sem limite" value="${E.filtros.vmax != null ? String(E.filtros.vmax).replace('.', ',') : ''}"></div></div>` +
+        `<div class="periodo"><div><label for="rl-vmin">A partir de</label><input id="rl-vmin" inputmode="decimal" data-num="2" placeholder="R$ 0,00" value="${E.filtros.vmin != null ? String(E.filtros.vmin).replace('.', ',') : ''}"></div>` +
+        `<div><label for="rl-vmax">Até</label><input id="rl-vmax" inputmode="decimal" data-num="2" placeholder="sem limite" value="${E.filtros.vmax != null ? String(E.filtros.vmax).replace('.', ',') : ''}"></div></div>` +
         '<div class="botoes"><button class="botao" type="button" id="rl-tudo">Voltar a tudo marcado</button><button class="botao primario" type="button" id="rl-aplicar">Aplicar</button></div>');
       const caixa = $('exp-caixa');
       caixa.querySelectorAll('[data-grupo]').forEach((g) => {

@@ -1880,3 +1880,25 @@ button.grupo-topo { padding-top: 8px; padding-bottom: 8px; margin-top: -8px; mar
 .ficha .fx-st { display: block; color: #1f7a45; font-weight: 700; font-size: 13px; }
 .ficha .fx-st.fx-ap { color: #a06400; }
 .ficha .x { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 1px solid #d5dde6; background: #f6f8fa; color: #56708a; font-size: 15px; }
+
+/* v24: lentes da câmera (0,6 · 1× · 3×) */
+.camera-lentes { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(132px + env(safe-area-inset-bottom)); z-index: 3;
+  display: flex; gap: 6px; align-items: center; background: rgba(0,0,0,.45); border-radius: 26px; padding: 5px; }
+.camera-lentes.oculto { display: none; }
+.camera-lentes button { width: 38px; height: 38px; border-radius: 19px; border: none; background: rgba(0,0,0,.35); color: #fff; font-weight: 800; font-size: 13px; padding: 0;
+  -webkit-tap-highlight-color: transparent; transition: width .12s, height .12s; }
+.camera-lentes button.on { width: 46px; height: 46px; border-radius: 23px; background: rgba(0,0,0,.6); color: #ffd54a; font-size: 15px; }
+
+.lentes-cfg { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 12px; font-size: 14px; color: #374151; }
+.lentes-cfg small { color: #6b7280; }
+
+/* v24: lojas online */
+.online-caixa { background: #eef5ff; border: 1px solid #c9dcf7; border-radius: 12px; padding: 12px 14px; margin: 4px 0 10px; color: #1f3b63; font-size: 14px; line-height: 1.4; }
+.online-caixa.oculto { display: none; }
+#lu-end-bloco.oculto, #lu-mapa-bloco.oculto { display: none; }
+.lugar .ok.online, .pf-tx small.on { color: #1f57a6; font-weight: 700; }
+.ver-online { display: flex; gap: 12px; align-items: center; background: #fff; border: 1px solid var(--borda, #d8dee8); border-radius: 14px; padding: 14px 16px; margin: 12px 0; }
+.ver-online .ic { width: 44px; height: 44px; border-radius: 12px; background: #e8f1fd; display: flex; align-items: center; justify-content: center; font-size: 22px; flex: none; }
+.ver-online b { display: block; font-size: 16px; } .ver-online small { color: #4b5563; font-size: 13px; }
+.ver-mapa .tx b.lugar-nome { display: block; font-size: 16px; }
+.ver-mapa .tx .end { display: block; font-size: 13px; font-weight: 500; color: #4b5563; margin: 2px 0 1px; }

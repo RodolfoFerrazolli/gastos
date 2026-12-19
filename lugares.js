@@ -72,6 +72,14 @@ const Lugares = (() => {
     }
     return d[x.length][y.length] <= 2;
   }
+  // v24: lojas online (só existem na internet): sem endereço, sem ponto no mapa e nunca "Você está aqui"
+  const ONLINE_CONHECIDAS = ['mercado livre', 'mercadolivre', 'amazon', 'shopee', 'aliexpress', 'shein', 'temu', 'ifood', 'netflix', 'spotify'].map(normalizar);
+  function conhecidaOnline(nome) {
+    const k = normalizar(nome);
+    return !!k && ONLINE_CONHECIDAS.some(x => k === x || k.startsWith(x + ' '));
+  }
+  /** O lugar é uma loja online? (marcada pela pessoa, ou uma das conhecidas que ela não desmarcou) */
+  function ehOnline(g) { if (!g) return false; if (g.online === true) return true; if (g.online === false) return false; return conhecidaOnline(g.nome); }
   const ehCoord = (t) => /^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$/.test(String(t || ''));
   function nomeDoLocal(local) { return !local || ehCoord(local) ? '' : String(local).split(' — ')[0].trim(); }
   function enderecoDoLocal(local) { const p = String(local || '').split(' — '); return p.length > 1 ? p.slice(1).join(' — ').trim() : ''; }
@@ -109,9 +117,10 @@ const Lugares = (() => {
       const d = l.dataHora ? new Date(l.dataHora) : null;
       lista.push({
         nome: String(l.estabelecimento).trim(), chave: normalizar(l.estabelecimento), cat: catDeLanc(l), cnpj: l.cnpj || '',
-        lat: l.lat != null ? Number(l.lat) : null, lng: l.lng != null ? Number(l.lng) : null,
+        online: l.online === true ? true : (l.online === false ? false : null), // v24
+        lat: l.online === true || l.lat == null ? null : Number(l.lat), lng: l.online === true || l.lng == null ? null : Number(l.lng),
         gpsDaFoto: (l.origem === 'foto' || l.origem === 'arquivo') && l.enderecoDe !== 'mapa', // GPS de onde a foto foi tirada (pode não ser o lugar)
-        endereco: l.enderecoDe === 'nota' || l.enderecoDe === 'mapa' ? l.endereco || '' : '',
+        endereco: l.online !== true && (l.enderecoDe === 'nota' || l.enderecoDe === 'mapa') ? l.endereco || '' : '',
         data: d ? App().chaveDia(d.getTime()) : '', tipo: 'lanc', id: l.id, quando: l.criadoEm || l.dataHora || 0
       });
     });
@@ -157,17 +166,23 @@ const Lugares = (() => {
       guardado: true, usos: [], chaves: chavesDe(g), apel: new Set((g.apelidos || []).map(normalizar).filter(Boolean))
     }));
     const porCnpj = new Map();
-    gs.forEach((g) => { if (g.cnpj) porCnpj.set(g.cnpj, g); });
+    gs.forEach((g) => { g.online = ehOnline(g); if (g.cnpj && !g.online) porCnpj.set(g.cnpj, g); });
     const maisUsado = (l) => l.slice().sort((a, b) => b.usos.length - a.usos.length)[0];
+    // v24: a pessoa desmarcou "loja online" numa conhecida (ex.: Amazon física): os lançamentos com esse nome vão para a física
+    const desmarcadas = new Set(todosGuardados.filter(g => g.online === false && !g.excluido).map(g => g.categoria + '|' + normalizar(g.nome)));
     for (const u of await usos()) {
-      let g = u.cnpj ? porCnpj.get(u.cnpj) : null;
+      if (u.tipo === 'lanc') {
+        u.on = u.online === true || (u.online !== false && conhecidaOnline(u.nome) && !desmarcadas.has(u.cat + '|' + u.chave));
+        if (u.on) { u.lat = null; u.lng = null; u.endereco = ''; }
+      } else u.on = false;
+      let g = u.cnpj && !u.on ? porCnpj.get(u.cnpj) : null;
       if (!g) {
         const x = exc.find(e => e.categoria === u.cat && e.chaves.has(u.chave) && (!u.endereco || !e.endereco || mesmoEndereco(u.endereco, e.endereco)));
         if (x && x.juntadoEm) g = gs.find(y => y.id === x.juntadoEm) || null;
         else if (x && (u.quando || 0) <= (x.alteradoEm || 0)) continue; // excluído pela pessoa
       }
       if (!g) {
-        const cands = gs.filter(x => x.categoria === u.cat && x.chaves.has(u.chave) && (!u.cnpj || !x.cnpj));
+        const cands = gs.filter(x => x.categoria === u.cat && x.chaves.has(u.chave) && (!u.cnpj || !x.cnpj || u.on) && !!x.online === !!u.on); // v24: online com online
         const porApelido = cands.filter(x => x.apel && x.apel.has(u.chave)); // juntado pela pessoa: vale sempre
         if (porApelido.length) g = porApelido[0];
         else if (cands.length) {
@@ -189,15 +204,15 @@ const Lugares = (() => {
         }
       }
       if (!g) {
-        let id = u.cnpj ? 'c:' + u.cnpj : 'v:' + u.cat + ':' + u.chave;
+        let id = u.cnpj && !u.on ? 'c:' + u.cnpj : 'v:' + u.cat + ':' + u.chave + (u.on && !conhecidaOnline(u.nome) ? ':online' : '');
         if (gs.some(x => x.id === id)) { let n = 2; while (gs.some(x => x.id === id + ':' + n)) n++; id += ':' + n; }
-        g = { id, nome: u.nome, categoria: u.cat, cnpj: u.cnpj || '', endereco: u.endereco || '', lat: null, lng: null,
-          favorito: null, apelidos: [], guardado: false, usos: [], chaves: new Set([u.chave]) };
+        g = { id, nome: u.nome, categoria: u.cat, cnpj: u.on ? '' : (u.cnpj || ''), endereco: u.endereco || '', lat: null, lng: null,
+          favorito: null, apelidos: [], guardado: false, usos: [], chaves: new Set([u.chave]), online: !!u.on };
         gs.push(g);
-        if (u.cnpj) porCnpj.set(u.cnpj, g);
+        if (u.cnpj && !u.on) porCnpj.set(u.cnpj, g);
       } else {
-        if (u.cnpj && !g.cnpj) { g.cnpj = u.cnpj; porCnpj.set(u.cnpj, g); }
-        if (!g.endereco && u.endereco) g.endereco = u.endereco; // aprende o endereço
+        if (u.cnpj && !g.cnpj && !g.online) { g.cnpj = u.cnpj; porCnpj.set(u.cnpj, g); }
+        if (!g.endereco && u.endereco && !g.online) g.endereco = u.endereco; // aprende o endereço
         g.chaves.add(u.chave);
       }
       g.usos.push(u);
@@ -212,11 +227,15 @@ const Lugares = (() => {
         us.forEach((u) => { conta[u.cat] = (conta[u.cat] || 0) + 1; });
         g.categoria = Object.keys(conta).sort((a, b) => conta[b] - conta[a])[0];
       }
-      if (!temPonto(g)) {
-        const p = aprenderPonto(us);
-        if (p) { g.lat = p.lat; g.lng = p.lng; g.pontoAprendido = true; }
+      if (g.online) { // v24: loja online: sem endereço e sem ponto (nunca "Você está aqui")
+        g.lat = null; g.lng = null; g.endereco = ''; g.pontoAprendido = false;
+      } else {
+        if (!temPonto(g)) {
+          const p = aprenderPonto(us);
+          if (p) { g.lat = p.lat; g.lng = p.lng; g.pontoAprendido = true; }
+        }
+        if (!g.endereco) { const e = us.slice().reverse().find(u => u.endereco); g.endereco = e ? e.endereco : ''; }
       }
-      if (!g.endereco) { const e = us.slice().reverse().find(u => u.endereco); g.endereco = e ? e.endereco : ''; }
       g.fav = g.favorito === true || (g.favorito !== false && g.qtd > 3);
       g.nomes = Array.from(new Set(us.map(u => u.nome))).filter(n => normalizar(n) !== normalizar(g.nome));
     });
@@ -296,8 +315,9 @@ const Lugares = (() => {
    * (ou a menos de 50 m, ou os dois sem endereço); { parecido: g } quando o nome é parecido no mesmo lugar, ou é o
    * mesmo nome e um dos dois não tem endereço. Sem problema: null.
    */
-  async function checarNovo({ nome, cat, endereco = '', ponto = null, excetoId = '' }) {
-    const lista = (await indice()).filter(g => g.categoria === cat && g.id !== excetoId);
+  async function checarNovo({ nome, cat, endereco = '', ponto = null, excetoId = '', online = false }) {
+    // v24: a loja online e a física com o mesmo nome podem existir juntas (ex.: Casas Bahia)
+    const lista = (await indice()).filter(g => g.categoria === cat && g.id !== excetoId && !!g.online === !!online);
     const k = normalizar(nome);
     if (!k) return null;
     const perto = (g) => !!(ponto && temPonto(ponto) && temPonto(g) && distancia(ponto, g) <= 50);
@@ -567,6 +587,7 @@ const Lugares = (() => {
   async function pontoPeloNome(nome, cat, gps) {
     const lista = (await doNome(nome, cat)).filter(g => temPonto(g));
     if (!lista.length) return null;
+    if ((await doNome(nome, cat)).some(g => g.online) && !lista.some(g => !g.online)) return null; // v24
     if (temPonto(gps)) {
       const p = lista.map(g => ({ g, d: distancia(gps, g) })).sort((a, b) => a.d - b.d)[0];
       if (p.d <= RAIO * 2) return null; // o GPS já está no lugar
@@ -605,7 +626,7 @@ const Lugares = (() => {
 
   /** O chip tocado é de um lugar sem ponto: "Você está no X agora?" (guarda o ponto pelo GPS). */
   async function talvezGuardarPonto(g) {
-    if (!g || temPonto(g)) return null;
+    if (!g || temPonto(g) || g.online) return null; // v24: loja online não tem lugar
     const r = await App().escolher(`Você está no ${g.nome} agora? Ele ainda não foi marcado no mapa. Se você estiver lá, o app guarda a localização pelo GPS e, ` +
       'da próxima vez, já reconhece sozinho.', [
       { valor: 'sim', texto: '📍 Estou lá, guardar a localização', classe: 'primario' },
@@ -674,18 +695,23 @@ const Lugares = (() => {
     const linha = (g) => {
       const u = infoCat(g.categoria);
       const meta = `${g.qtd} ${g.qtd === 1 ? u.um : u.varios}${g.ultima ? (g.qtd === 1 ? ' · em ' : (u.k === 'oficina' ? ' · a última em ' : ' · o último em ')) + dataBR(g.ultima) : ''}`;
-      const situ = temPonto(g) ? `<span class="ok">📍 ${esc(g.endereco || 'Marcada no mapa')}</span>`
+      const situ = g.online ? '<span class="ok online">🌐 Loja online · sem endereço</span>' // v24
+        : temPonto(g) ? `<span class="ok">📍 ${esc(g.endereco || 'Marcada no mapa')}</span>`
         : g.endereco ? `<span>${esc(g.endereco)}</span> · <span class="sem">sem o ponto no mapa</span>` : '<span class="sem">⚠️ Ainda não marcada no mapa</span>';
       return `<div class="lugar" data-abrir-lugar="${esc(g.id)}" role="button" tabindex="0">` +
         `<button type="button" class="estrela${g.fav ? '' : ' vazia'}" data-estrela="${esc(g.id)}" aria-label="${g.fav ? 'Tirar dos favoritos' : 'Pôr nos favoritos'}">${g.fav ? '⭐' : '☆'}</button>` +
         `<div class="lt"><b>${esc(g.nome)}</b><small>${meta}</small><small>${situ}</small></div>` +
-        (temPonto(g) ? '<span class="seta" aria-hidden="true">›</span>' : `<button class="botao pequeno" type="button" data-marcar-lugar="${esc(g.id)}">📍 Marcar</button>`) + '</div>';
+        (temPonto(g) || g.online ? '<span class="seta" aria-hidden="true">›</span>' : `<button class="botao pequeno" type="button" data-marcar-lugar="${esc(g.id)}">📍 Marcar</button>`) + '</div>';
     };
     const favs = lista.filter(g => g.fav);
     const outros = lista.filter(g => !g.fav);
     if (!lista.length) h += `<div class="vazio">Nenhuma localização de ${esc(info.nome.toLowerCase())} ainda. Eles aparecem aqui conforme você lança.</div>`;
     if (favs.length) h += '<div class="secao-lugares">Favoritos</div>' + favs.map(linha).join('');
-    if (outros.length) h += `<div class="secao-lugares">${favs.length ? (info.k === 'oficina' ? 'Outras' : 'Outros') : (info.k === 'oficina' ? 'As' : 'Os')} ${esc(info.nome.toLowerCase())} que você já usou</div>` + outros.map(linha).join('');
+    // v24: "Os compras que você já usou" ficava errado nas categorias: posto e oficina continuam com o nome; as outras, "Localizações"
+    const tituloOutros = info.k === 'posto' ? (favs.length ? 'Outros postos' : 'Os postos') + ' que você já usou'
+      : info.k === 'oficina' ? (favs.length ? 'Outras oficinas' : 'As oficinas') + ' que você já usou'
+      : (favs.length ? 'Outras localizações' : 'Localizações') + ' de ' + info.nome.toLowerCase() + ' que você já usou';
+    if (outros.length) h += `<div class="secao-lugares">${esc(tituloOutros)}</div>` + outros.map(linha).join('');
     $('lg-corpo').innerHTML = h;
     return true;
   }
@@ -910,6 +936,48 @@ const Lugares = (() => {
     if (g) renderFichas(g);
   }
 
+  // ------------------------------------------------------------------
+  //  v24: lançamentos de loja online ficam sem endereço e sem ponto no mapa
+  // ------------------------------------------------------------------
+  async function marcarLancamentosOnline(ids, on) {
+    let n = 0;
+    for (const id of ids || []) {
+      const l = await Banco.obter('lancamentos', id);
+      if (!l || l.excluirPendente) continue;
+      if (on) {
+        if (l.online === true && l.lat == null && !l.endereco) continue;
+        Object.assign(l, { online: true, lat: null, lng: null, precisao: null, endereco: '', enderecoDe: '', enderecoMapa: '' });
+      } else {
+        if (l.online !== true) continue;
+        l.online = false;
+      }
+      l.alteradoEm = Date.now();
+      l.sync = 'pendente';
+      await Banco.gravar('lancamentos', l);
+      n++;
+    }
+    if (n) invalidar();
+    return n;
+  }
+  /** Os lançamentos das lojas online (as conhecidas e as marcadas) que ainda têm endereço ou ponto: ficam sem. */
+  let corrigindo = null;
+  function corrigirOnline() {
+    if (corrigindo) return corrigindo;
+    corrigindo = (async () => {
+      try {
+        const ids = [];
+        for (const g of await indice()) {
+          if (!g.online) continue;
+          for (const u of g.usos || []) if (u.tipo === 'lanc') ids.push(u.id);
+        }
+        const n = await marcarLancamentosOnline(ids, true);
+        if (n && App().agendarSync) App().agendarSync(3000);
+        return n;
+      } finally { corrigindo = null; }
+    })();
+    return corrigindo;
+  }
+
   async function renderLugar(dados) {
     const g = await porId(dados.id);
     if (!g) return false;
@@ -926,6 +994,10 @@ const Lugares = (() => {
     $('lu-cat').innerHTML = opcoes.map(k => { const i = infoCat(k); return `<option value="${esc(k)}"${k === g.categoria ? ' selected' : ''}>${i.ic} ${esc(i.nome)}</option>`; }).join('');
     $('lu-end').value = g.endereco || '';
     $('lu-fav').checked = !!g.fav;
+    // v24: loja online (sem endereço e sem ponto no mapa)
+    T.online = !!g.online;
+    $('lu-online').checked = T.online;
+    mostrarOnline(T.online, g.qtd);
     const ap = (g.apelidos || []).concat(g.nomes || []).filter((n, i, a) => a.findIndex(x => normalizar(x) === normalizar(n)) === i && normalizar(n) !== normalizar(g.nome));
     $('lu-apelidos').innerHTML = ap.length ? `Também contam como esta localização os lançamentos com o nome ${ap.slice(0, 5).map(n => `<b>“${esc(n)}”</b>`).join(', ')}.` : '';
     $('lu-apelidos').classList.toggle('oculto', !ap.length);
@@ -939,9 +1011,18 @@ const Lugares = (() => {
     const outrosMesmoTipo = (await indice()).some(x => x.categoria === g.categoria && x.id !== g.id);
     $('lu-juntar').classList.toggle('oculto', !outrosMesmoTipo);
     $('lu-excluir').textContent = `🗑️ Excluir est${art === 'a' ? 'a' : 'e'} ${tipo}`;
-    setTimeout(() => miniMapa(Object.assign({}, g, T.ponto || {})), 60);
+    if (!T.online) setTimeout(() => miniMapa(Object.assign({}, g, T.ponto || {})), 60);
     renderFichas(g).catch(() => { /* opcional */ }); // v23
     return true;
+  }
+  /** v24: com "Loja online" marcada, somem o endereço, o mapa e os botões do mapa. */
+  function mostrarOnline(on, qtd) {
+    ['lu-end-bloco', 'lu-mapa-bloco'].forEach(id => $(id).classList.toggle('oculto', on));
+    const n = Number(qtd) || 0;
+    $('lu-online-nota').innerHTML = on ? 'Os lançamentos desta loja ficam <b>sem endereço e sem ponto no mapa</b>, e ela nunca aparece como “Você está aqui”.' +
+      (n === 1 ? ' O lançamento que já tem o endereço de onde você lançou fica sem ele.' : n > 1 ? ` Os ${n} lançamentos que já têm o endereço de onde você lançou ficam sem ele.` : '') : '';
+    $('lu-online-nota').classList.toggle('oculto', !on);
+    if (!on && T.id) setTimeout(() => porId(T.id).then((g) => { if (g) miniMapa(Object.assign({}, g, T.ponto || {})); }).catch(() => {}), 60);
   }
 
   async function salvarLugar() {
@@ -950,7 +1031,8 @@ const Lugares = (() => {
     const nome = $('lu-nome').value.replace(/\s+/g, ' ').trim();
     if (!nome) { toast('Escreva o nome.'); return; }
     // v18: não deixa ficar igual a outro (mesmo nome e mesmo endereço): aí é para juntar
-    const dup = await checarNovo({ nome, cat: $('lu-cat').value, endereco: $('lu-end').value.trim(), ponto: T.ponto, excetoId: g.id });
+    const online = $('lu-online').checked; // v24
+    const dup = await checarNovo({ nome, cat: $('lu-cat').value, endereco: online ? '' : $('lu-end').value.trim(), ponto: online ? null : T.ponto, excetoId: g.id, online });
     if (dup && dup.igual) {
       await App().escolher(`<h2 class="aviso">⚠️ Já existe uma localização igual</h2><div class="dlg-lugar"><b>${esc(dup.igual.nome)}</b>` +
         `<small>${esc(dup.igual.endereco || 'sem endereço')}</small></div><p>Não dá para ter duas localizações com o mesmo nome e o mesmo endereço. ` +
@@ -963,7 +1045,13 @@ const Lugares = (() => {
     const m = { nome, categoria: $('lu-cat').value, endereco: $('lu-end').value.replace(/\s+/g, ' ').trim(), apelidos,
       favorito: fav === (g.qtd > 3) && g.favorito == null ? null : fav };
     if (T.ponto && (T.ponto.lat !== g.lat || T.ponto.lng !== g.lng || g.pontoAprendido)) Object.assign(m, { lat: T.ponto.lat, lng: T.ponto.lng, pontoManual: true });
+    // v24: loja online: sem endereço e sem ponto; desmarcar numa conhecida (ex.: Amazon) guarda o "não"
+    if (online) Object.assign(m, { online: true, endereco: '', lat: null, lng: null, pontoManual: false });
+    else if (g.online || conhecidaOnline(nome)) m.online = false;
+    const ids = (g.usos || []).filter(u => u.tipo === 'lanc').map(u => u.id);
     await guardar(g, m);
+    if (!!online !== !!g.online) await marcarLancamentosOnline(ids, online);
+    await corrigirOnline();
     T.alterado = false;
     toast('Localização salva');
     App().voltar();
@@ -1064,6 +1152,11 @@ const Lugares = (() => {
       $(id).addEventListener('input', () => { T.alterado = true; });
       $(id).addEventListener('change', () => { T.alterado = true; });
     });
+    $('lu-online').addEventListener('change', async (e) => { // v24
+      T.alterado = true;
+      const g = await porId(T.id);
+      mostrarOnline(e.target.checked, g ? g.qtd : 0);
+    });
     $('lu-mudar').onclick = async () => {
       const g = await porId(T.id);
       const p = await escolherNoMapa({ titulo: 'Marcar no mapa', sub: $('lu-nome').value || (g && g.nome) || '', lat: T.ponto && T.ponto.lat, lng: T.ponto && T.ponto.lng });
@@ -1102,6 +1195,7 @@ const Lugares = (() => {
     enderecoDoLocal, textoDistancia, distancia, dataBR, // V14: o campo do posto/oficina
     diagnostico, // V16: vai junto no pedido do 🐞
     aplicarAprendido, avisoDaNota, mascararDoc, fichas, // v23: o estabelecimento aprendido pela nota
+    conhecidaOnline, ehOnline, corrigirOnline, marcarLancamentosOnline, // v24: lojas online
     // usados nos testes
     _normalizar: normalizar, _aprenderPonto: aprenderPonto, _distancia: distancia, _mapaAtual: () => (M ? M.mapa : null)
   };

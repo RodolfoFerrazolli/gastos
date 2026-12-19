@@ -3044,8 +3044,8 @@ const Veiculos = (() => {
     div.className = 'item-linha item-man';
     div.innerHTML = `<input class="i-nome" placeholder="Peça ou serviço" autocapitalize="sentences" aria-label="Peça ou serviço" value="${esc(i.nome || '')}">` +
       '<button type="button" class="remover-item" aria-label="Remover item">✕</button>' +
-      `<div class="item-calc"><input class="i-qtd" inputmode="decimal" placeholder="Qtd" aria-label="Quantidade" value="${esc(i.qtd != null ? String(i.qtd).replace('.', ',') : '1')}">` +
-      `<span>×</span><input class="i-unit" inputmode="decimal" placeholder="Valor de cada" aria-label="Valor de cada" value="${esc(numParaCampo(i.unitario != null ? i.unitario : (i.valor != null ? i.valor / (Number(i.qtd) || 1) : null), 3))}">` +
+      `<div class="item-calc"><input class="i-qtd" inputmode="decimal" data-num="3" placeholder="Qtd" aria-label="Quantidade" value="${esc(i.qtd != null ? String(i.qtd).replace('.', ',') : '1')}">` +
+      `<span>×</span><input class="i-unit" inputmode="decimal" data-num="3" placeholder="Valor de cada" aria-label="Valor de cada" value="${esc(numParaCampo(i.unitario != null ? i.unitario : (i.valor != null ? i.valor / (Number(i.qtd) || 1) : null), 3))}">` +
       '<span>=</span><span class="i-total"></span></div>';
     $('vr-itens').appendChild(div);
     return div;
@@ -3594,7 +3594,7 @@ const Veiculos = (() => {
         $('vf-tanque').focus();
       }
     });
-    $('vf-tanque').addEventListener('input', (e) => { e.target.value = e.target.value.replace(/[^\d,]/g, '').slice(0, 6); });
+    $('vf-tanque').addEventListener('input', (e) => { e.target.value = e.target.value.replace(/[^\d,]/g, '').slice(0, 6); }); // v24: o "." já virou vírgula (data-num)
     const placa = $('vf-placa');
     placa.addEventListener('input', () => {
       const v = placa.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 8);

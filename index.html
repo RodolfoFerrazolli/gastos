@@ -230,7 +230,7 @@
       <button class="botao pequeno" id="f-add-item" type="button">+ Adicionar item</button>
 
       <label for="f-valor">Valor total (R$)</label>
-      <input id="f-valor" inputmode="decimal" placeholder="0,00">
+      <input id="f-valor" inputmode="decimal" data-num="2" placeholder="0,00">
       <small class="dica" id="f-soma"></small>
 
       <label for="f-cat">Categoria</label>
@@ -377,6 +377,7 @@
       <h3>Câmera</h3>
       <label class="marcar"><input type="checkbox" id="cfg-camera-sistema"> Usar a câmera do próprio celular</label>
       <p class="dica">Deixe desmarcado para usar a câmera do app (com foco automático, flash quando o celular permite e sem a tela “Repetir / OK”). Marque só se a câmera do app der problema neste celular.</p>
+      <div class="lentes-cfg" id="cfg-lentes"><span id="cfg-lentes-txt">📷 Lentes encontradas: …</span><button class="botao pequeno" type="button" id="cfg-lentes-de-novo">Identificar de novo</button></div>
 
       <h3>Internet</h3>
       <label class="marcar dados"><input type="checkbox" id="cfg-dados-moveis"> 📶 Usar os dados móveis também (4G/5G)</label>
@@ -512,7 +513,7 @@
       <datalist id="vf-cores"></datalist>
       <!-- V12: capacidade do tanque (a IA pesquisa na internet e mostra as fontes) -->
       <label for="vf-tanque">Capacidade do tanque <small class="opcional">(litros)</small></label>
-      <div class="linha-busca"><input id="vf-tanque" inputmode="decimal" autocomplete="off" placeholder="Ex.: 54"><button class="botao pequeno" type="button" id="vf-buscar-tanque">🔎 Buscar</button></div>
+      <div class="linha-busca"><input id="vf-tanque" inputmode="decimal" data-num="2" autocomplete="off" placeholder="Ex.: 54"><button class="botao pequeno" type="button" id="vf-buscar-tanque">🔎 Buscar</button></div>
       <div id="vf-tanque-res"></div>
       <small class="dica" id="vf-tanque-dica">A busca é feita sozinha quando montadora, modelo e ano estão preenchidos. Serve para avisar quando a bomba marcar mais litros do que cabe no tanque.</small>
       <label for="vf-obs">Observação <small class="opcional">(opcional)</small></label>
@@ -662,11 +663,17 @@
       <input id="lu-nome" autocapitalize="words" autocomplete="off">
       <label for="lu-cat">Categoria</label>
       <select id="lu-cat"></select>
+      <label class="marcar"><input type="checkbox" id="lu-online"> 🌐 Loja online (compra pela internet)</label>
+      <div class="online-caixa oculto" id="lu-online-nota"></div>
+      <div id="lu-end-bloco">
       <label for="lu-end">Endereço</label>
       <input id="lu-end" autocapitalize="sentences" autocomplete="off" placeholder="Rua, número — cidade">
+      </div>
+      <div id="lu-mapa-bloco">
       <div class="mini-mapa oculto" id="lu-mapa"></div>
       <small class="dica" id="lu-ponto"></small>
       <div class="linha-botoes"><button class="botao pequeno" type="button" id="lu-mudar">🗺️ Mudar no mapa</button><button class="botao pequeno" type="button" id="lu-aqui">📍 Estou aqui agora</button></div>
+      </div>
       <label class="marcar"><input type="checkbox" id="lu-fav"> ⭐ Favorito (aparece primeiro na hora de lançar)</label>
       <div class="apelidos oculto" id="lu-apelidos"></div>
       <div class="fichas oculto" id="lu-fichas"></div>
@@ -763,12 +770,12 @@
     <div id="camera-dica" class="camera-dica oculto">Toque na nota para focar.<br>Se ficar borrado, afaste um pouco o celular.</div>
     <div id="camera-msg" class="camera-msg oculto"></div>
     <button id="camera-zoom" class="camera-zoom oculto" type="button">1,0×</button>
+    <div id="camera-lentes" class="camera-lentes oculto" role="group" aria-label="Lentes"></div>
     <div class="camera-baixo">
       <span class="camera-vaga"><label id="camera-galeria" class="camera-galeria oculto" for="camera-galeria-input"><span class="q" aria-hidden="true">🖼️</span>Galeria</label></span>
       <button id="camera-disparo" class="camera-disparo" type="button" aria-label="Tirar foto"></button>
-      <button id="camera-trocar" class="camera-botao oculto" type="button" aria-label="Trocar de câmera">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 6V3L8 7l4 4V8c2.76 0 5 2.24 5 5a5 5 0 0 1-8.66 3.4l-1.42 1.42A7 7 0 0 0 19 13c0-3.87-3.13-7-7-7zm-6.83.6L3.75 8.02A7 7 0 0 0 5 13H3l3.5 3.5L10 13H7a5 5 0 0 1 .17-6.4z"/></svg>
-      </button>
+      <span class="camera-vaga"></span>
+
     </div>
   </div>
   <input type="file" accept="image/*" capture="environment" id="camera-sistema" class="invisivel" tabindex="-1" aria-hidden="true">
