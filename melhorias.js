@@ -99,7 +99,10 @@ const Melhorias = (() => {
     83: 'Contas fixas', // v20
     84: 'Conta fixa (nova ou editar)', // v20
     85: 'Lançamento - Qual localização?', // v21
-    86: 'Cadastrar nova localização' // v21
+    86: 'Cadastrar nova localização', // v21
+    87: 'Configurações da câmera', // v25
+    88: 'Configurações da câmera - Lentes encontradas', // v25
+    89: 'Radar - Itens escondidos' // v25
   };
   const LISTA = { manutencao: 20, seguro: 23, ipva: 26, licenciamento: 28, multa: 30, outros: 32, galeria: 34 };
   const ITEM = { abastecimento: 19, manutencao: 21, seguro: 24, ipva: 27, licenciamento: 29, multa: 31, outros: 33, galeria: 35 };
@@ -108,7 +111,8 @@ const Melhorias = (() => {
     veiculos: 15, 'veiculo-form': 16, veiculo: 17, 'v-compartilhar': 36,
     lancamentos: 41, 'v-relatorio': 42, 'v-desempenho': 45, 'v-pneus': 62, lugares: 63, lugar: 64,
     grupos: 47, 'grupo-despesa': 52, 'grupo-pessoa': 53, 'grupo-relatorio': 54,
-    'grupo-acerto': 74, 'radar-item': 68, 'radar-parecidos': 69 // V16
+    'grupo-acerto': 74, 'radar-item': 68, 'radar-parecidos': 69, // V16
+    'camera-cfg': 87 // v25
   };
   const ABA_GRUPO = { despesas: 48, saldos: 49, acertar: 50, pessoas: 51, cobrar: 76 };
   // telas em que o ícone não aparece (ainda sem conta)
@@ -130,6 +134,8 @@ const Melhorias = (() => {
     else if (document.querySelector('.dialogo.limpar-dados')) num = 81; // v19
     else if (document.querySelector('.dialogo.exportar')) num = 46; // V8
     else if (document.querySelector('.dialogo.ff-folha')) num = App().telaAtual() === 'veiculo' ? 73 : 72; // V16
+    else if (document.querySelector('.dialogo.lentes-dlg')) num = 88; // v25
+    else if (document.querySelector('.dialogo .rd-esc-lista')) num = 89; // v25
     else if (document.querySelector('.dialogo.rd-folha')) num = 70; // V16
     else if (document.querySelector('.dialogo.posto-folha')) num = 71; // V16
     else if (document.querySelector('.dialogo.gd-folha')) num = 75; // V16

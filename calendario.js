@@ -3,7 +3,7 @@
 //  - o mês: cada dia com o total gasto (azul mais forte = dia mais caro), hoje marcado;
 //  - em cima: total do mês, média por dia e o dia mais caro;
 //  - trocar de mês pelas setas ou arrastando para o lado; "📆 Ano" mostra os 12 meses;
-//  - tocar num dia: os lançamentos dele embaixo e "＋ Lançar neste dia";
+//  - tocar num dia: os lançamentos dele embaixo (v25: o "+" de baixo lança no dia escolhido);
 //  - marcas: bolinha laranja (para revisar) e ⛽ (abastecimento); as contas fixas aparecem tracejadas;
 //  - v21: tudo o que está na Lista (lançamentos, gastos dos veículos e dos grupos), com ou sem filtro.
 // =====================================================================
@@ -17,10 +17,29 @@ const Calendario = (() => {
   const S = { ano: null, mes: null, sel: null, modo: 'mes', anoVista: null, ctx: null, el: null, animar: '', ligado: false };
 
   function curto(v) {
+    if (v >= 999.5e6) return (v / 1e9).toFixed(1).replace('.', ',').replace(',0', '') + ' bi'; // v25
     if (v >= 1000000) return (v / 1000000).toFixed(1).replace('.', ',') + ' mi';
     if (v >= 9950) return Math.round(v / 1000) + ' mil'; // v22: "12 mil" (o "12,3 mil" não cabia no quadradinho do dia)
     if (v >= 1000) return (v / 1000).toFixed(1).replace('.', ',').replace(',0', '') + ' mil';
     return String(Math.round(v));
+  }
+  // v25: o valor do dia com um "R$" pequeno colado (R$87, R$2,4 mil, R$125 mil, R$1 mi, R$1,2 bi)
+  function curtoDia(v) {
+    const un = (x, d, nome) => { const q = x / d; return (q < 9.95 ? q.toFixed(1).replace('.', ',').replace(',0', '') : String(Math.round(q))) + ' ' + nome; };
+    let t;
+    if (v >= 999.5e6) t = un(v, 1e9, 'bi');
+    else if (v >= 999500) t = un(v, 1e6, 'mi');
+    else if (v >= 999.5) t = un(v, 1e3, 'mil');
+    else t = String(Math.round(v));
+    return '<small class="rs">R$</small>' + t;
+  }
+  // v25: se o valor não couber no quadradinho, a letra diminui só naquele dia
+  function caber(el) {
+    el.querySelectorAll('.cal-d .v').forEach((v) => {
+      v.style.fontSize = '';
+      let f = parseFloat(getComputedStyle(v).fontSize) || 13;
+      while (v.scrollWidth > v.clientWidth + 0.5 && f > 7.5) { f -= 0.5; v.style.fontSize = f + 'px'; }
+    });
   }
   const brl = (v) => App().brl(Math.round(v * 100) / 100);
   const doisDig = (n) => String(n).padStart(2, '0');
@@ -56,6 +75,7 @@ const Calendario = (() => {
     const html = S.modo === 'ano' ? htmlAno() : await htmlMes();
     el.innerHTML = html;
     el.classList.toggle('ano', S.modo === 'ano');
+    if (S.modo !== 'ano') caber(el);
     if (S.animar) {
       const g = el.querySelector('.cm-grade, .ano-g');
       if (g) { g.classList.add(S.animar); }
@@ -125,7 +145,7 @@ const Calendario = (() => {
       const pv = prev[d];
       const cls = 'cal-d' + nivel + (dt > h ? ' fut' : '') + (dt.getTime() === h.getTime() ? ' hoje' : '') + (d === S.sel ? ' sel' : '') + (ls.length && !v ? ' sem-valor' : '');
       const marca = rev ? '<i class="rv" title="Para revisar"></i>' : comb ? '<i class="mk">⛽</i>' : pv && v ? '<i class="mk">📌</i>' : '';
-      const valor = v ? `<span class="v">${curto(v)}</span>` : ls.length ? '<span class="v">•</span>' : pv ? `<span class="prev">${curto(pv.reduce((s, c) => s + (Number(c.valor) || 0), 0))}</span>` : '';
+      const valor = v ? `<span class="v">${curtoDia(v)}</span>` : ls.length ? '<span class="v">•</span>' : pv ? `<span class="prev">${curto(pv.reduce((s, c) => s + (Number(c.valor) || 0), 0))}</span>` : '';
       const rotulo = `${d} de ${MESES[mes].toLowerCase()}${v ? ', ' + brl(v) : ''}${pv && !v ? ', conta fixa prevista' : ''}`;
       o += `<button type="button" class="${cls}" data-dia="${d}" aria-label="${esc(rotulo)}"><span class="n">${d}</span>${marca}${valor}</button>`;
     }
@@ -159,7 +179,7 @@ const Calendario = (() => {
     if (!ls.length && !pv.length) {
       o += `<div class="cal-vazio">${dt <= h ? (S.ctx.buscando ? 'Nada achado neste dia.' : 'Nada lançado neste dia.<br>Esqueceu de lançar algum gasto?') : 'Nada lançado neste dia.'}</div>`;
     }
-    o += '<button type="button" class="cal-mais" data-cal="lancar">＋ Lançar neste dia</button></div>';
+    o += '</div>';
     return o;
   }
 
@@ -246,7 +266,6 @@ const Calendario = (() => {
       } else if (a === 'ano') { S.modo = 'ano'; S.anoVista = S.ano; redesenhar(); }
       else if (a === 'mes') { S.modo = 'mes'; redesenhar(); }
       else if (a === 'revisar') ctx.revisar((ctx.todos || []).filter(precisaRevisar), nRev0());
-      else if (a === 'lancar' && S.sel) ctx.lancarDia(new Date(S.ano, S.mes, S.sel).getTime());
     });
     // arrastar para o lado troca o mês (ou o ano); para cima e para baixo continua rolando a tela
     let t0 = null;
@@ -270,6 +289,11 @@ const Calendario = (() => {
   function estado() { return { ano: S.ano, mes: S.mes, sel: S.sel, modo: S.modo, anoVista: S.anoVista }; }
   function definir(o) { Object.assign(S, o); }
   function voltarParaHoje() { S.ano = null; S.modo = 'mes'; garantirMes(); }
+  /** v25: o dia escolhido no calendário (para o "+" lançar nele). null = nenhum, ou o calendário não está aberto. */
+  function diaEscolhido() {
+    if (S.ano == null || !S.sel || S.modo !== 'mes') return null;
+    return new Date(S.ano, S.mes, S.sel).getTime();
+  }
 
-  return { desenhar, redesenhar, estado, definir, voltarParaHoje, _curto: curto, _mudarMes: mudarMes };
+  return { desenhar, redesenhar, estado, definir, voltarParaHoje, diaEscolhido, _curto: curto, _curtoDia: curtoDia, _mudarMes: mudarMes };
 })();

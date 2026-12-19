@@ -337,9 +337,48 @@ const Grupos = (() => {
       });
       return { objetos: novo };
     });
+    // v25: quem criou o grupo é avisado quando alguém sai dele
+    const porIdSrv = {};
+    (r.objetos || []).forEach((o) => { porIdSrv[o.id] = o; });
+    const saidas = [];
+    (r.objetos || []).forEach((o) => {
+      if (o.tipo !== 'pessoa' || !o.dados || !o.dados.saiu || o.dados.souEu) return;
+      const ant = antes.objetos[o.id];
+      if (!ant || (ant.dados && ant.dados.saiu)) return; // já sabia (ou é a primeira vez que este celular vê o grupo)
+      const g = porIdSrv[o.grupoId];
+      if (!g || !g.dados || !g.dados.souDono) return;
+      saidas.push({ nome: String(o.dados.nome || 'Alguém'), grupo: String(g.dados.nome || 'grupo'), id: o.id });
+    });
+    if (saidas.length) {
+      try {
+        const lista = (await Banco.lerConfig('gruposSaidas', null)) || [];
+        saidas.forEach((x) => { if (!lista.some(y => y.id === x.id)) lista.push(x); });
+        await Banco.gravarConfig('gruposSaidas', lista.slice(-20));
+      } catch (e) { /* o aviso fica para a próxima */ }
+    }
+    mostrarSaidas();
     let nRecusados = 0;
     recusados.forEach((motivo) => { if (motivo !== 'antigo') nRecusados++; });
     return { recusados: nRecusados, semServidor: false };
+  }
+  // v25: "Fulano saiu do grupo" (um de cada vez, quando não há outra janela aberta)
+  let mostrandoSaida = false;
+  async function mostrarSaidas() {
+    if (mostrandoSaida) return;
+    let lista;
+    try { lista = (await Banco.lerConfig('gruposSaidas', null)) || []; } catch (e) { return; }
+    if (!lista.length) return;
+    if (document.hidden || document.querySelector('#dialogo .fundo-dialogo')) { setTimeout(mostrarSaidas, 4000); return; }
+    mostrandoSaida = true;
+    const x = lista[0];
+    try {
+      await App().escolher(`<p>👋 <b>${esc(x.nome)} saiu do grupo “${esc(x.grupo)}”.</b></p>` +
+        `<p>As despesas e os pagamentos com ${esc(primeiroNome(x.nome))} continuam no grupo, com o nome marcado como “saiu”. Se ainda havia saldo, acertem por fora.</p>`,
+      [{ texto: 'Entendi', valor: true, classe: 'primario' }], { html: true, importante: true });
+      const atual = (await Banco.lerConfig('gruposSaidas', null)) || [];
+      await Banco.gravarConfig('gruposSaidas', atual.filter(y => y.id !== x.id));
+    } catch (e) { /* tenta de novo depois */ } finally { mostrandoSaida = false; }
+    setTimeout(mostrarSaidas, 600);
   }
 
   // ------------------------------------------------------------------
@@ -411,10 +450,11 @@ const Grupos = (() => {
     const p = G.porId[id];
     if (!p) return 'pessoa removida';
     if (p.dados.souEu && voce) return 'Você';
-    const n = curto ? primeiroNome(p.dados.nome) : p.dados.nome;
+    const n = (curto ? primeiroNome(p.dados.nome) : p.dados.nome) + (saiu(p) ? ' (saiu)' : ''); // v25
     return p.dados.souEu ? n + ' (você)' : n;
   }
   function tags(p) {
+    if (saiu(p)) return ' <span class="g-tag t-saiu">saiu do grupo</span>'; // v25
     return (p.dados.souEu ? ' <span class="g-tag t-voce">você</span>' : '') + (p.dados.temApp ? ' <span class="g-tag t-app">tem o app</span>' : '');
   }
   function icone(d) { return ICONES[d.dados.categoria] || '🧾'; }
@@ -940,13 +980,24 @@ const Grupos = (() => {
     }
     if (r === 'sair') {
       if (!G.eu) return;
-      if (participa(G, G.eu.id)) {
-        await App().escolher('Você está nas despesas ou nos pagamentos deste grupo. Para sair, peça para tirarem você dessas despesas (ou para quem criou o grupo excluí-lo).', [{ texto: 'Entendi', valor: null, classe: 'primario' }]);
-        return;
+      // v25: qualquer pessoa do grupo sai quando quiser, sem pedir a quem criou. Quem está nas despesas ou nos pagamentos
+      // continua neles (para as contas dos outros fecharem), com o nome marcado como "saiu". Quem criou o grupo é avisado.
+      const esta = participa(G, G.eu.id);
+      const { receber, dever } = minhasContas(G, calcular(G));
+      const esc2 = esc;
+      let msg = `<p><b>Sair do grupo “${esc2(G.g.dados.nome)}”?</b></p>`;
+      if (receber || dever) {
+        const partes = [];
+        if (receber) partes.push(`<b>tem ${brl(c2v(receber))} a receber</b>`);
+        if (dever) partes.push(`<b>deve ${brl(c2v(dever))}</b>`);
+        msg += `<p>Você ainda ${partes.join(' e ')} neste grupo.</p>`;
       }
-      const ok = await App().confirmar(`Sair do grupo "${G.g.dados.nome}"? Ele deixa de aparecer para você.`, 'Sair do grupo', 'Cancelar');
+      if (esta) msg += '<p>As despesas e os pagamentos em que você está continuam no grupo (para as contas dos outros fecharem), com o seu nome marcado como “saiu”.</p>';
+      msg += '<p>O grupo deixa de aparecer para você (e as despesas dele saem da sua tela Lançamentos). Quem criou o grupo é avisado.</p>';
+      const ok = await App().escolher(msg, [{ texto: 'Sair do grupo', valor: true, classe: 'vermelho-cheio' }, { texto: 'Cancelar', valor: false }], { html: true });
       if (!ok) return;
-      await excluir([G.eu.id]);
+      if (esta || G.eu.noServidor) await alterar(Object.assign({}, G.eu, { dados: Object.assign({}, G.eu.dados, { saiu: true }) }));
+      else await excluir([G.eu.id]);
       // o grupo some daqui na próxima sincronização; até lá, fica escondido
       await mudar((st) => {
         Object.values(st.objetos).filter(o => o.grupoId === G.g.id && o.id !== G.eu.id).forEach((o) => { delete st.objetos[o.id]; });
@@ -955,6 +1006,7 @@ const Grupos = (() => {
       voltar();
     }
   }
+  const saiu = (p) => !!(p && p.dados && p.dados.saiu); // v25
   function participa(G, pessoaId) {
     return G.despesas.some(d => d.dados.pagoPor === pessoaId || (d.dados.partes || []).some(x => x.p === pessoaId)) ||
       G.pagamentos.some(pg => pg.dados.de === pessoaId || pg.dados.para === pessoaId);
@@ -981,12 +1033,14 @@ const Grupos = (() => {
         if (x.t === 'fixo') fixos[x.p] = v2c(x.v);
       });
     } else {
-      G.pessoas.forEach((p) => { if (!p.dados.crianca) marcados.add(p.id); }); // criança até 6 anos vem desmarcada
+      G.pessoas.forEach((p) => { if (!p.dados.crianca && !saiu(p)) marcados.add(p.id); }); // criança até 6 anos vem desmarcada; v25: quem saiu também
     }
     const aPagar = !!(d && d.dados.aPagar); // V13: ninguém pagou ainda
     const pagoPor = aPagar ? '' : d ? d.dados.pagoPor : (G.eu ? G.eu.id : (G.pessoas[0] && G.pessoas[0].id));
-    const idxPagador = G.pessoas.findIndex(p => p.id === pagoPor);
-    GD = { G, d, id: d ? d.id : null, modo: d ? d.dados.modo : 'igual', pagoPor, aPagar, marcados, tipos, fixos, todosChips: idxPagador >= CHIPS_VISIVEIS, alterado: false, pop: null };
+    // v25: quem saiu do grupo só aparece na despesa em que já está
+    const Gf = Object.assign({}, G, { pessoas: G.pessoas.filter(p => !saiu(p) || marcados.has(p.id) || p.id === pagoPor) });
+    const idxPagador = Gf.pessoas.findIndex(p => p.id === pagoPor);
+    GD = { G: Gf, d, id: d ? d.id : null, modo: d ? d.dados.modo : 'igual', pagoPor, aPagar, marcados, tipos, fixos, todosChips: idxPagador >= CHIPS_VISIVEIS, alterado: false, pop: null };
     $('gd-titulo').textContent = d ? 'Despesa do grupo' : 'Nova despesa do grupo';
     $('gd-sub').textContent = G.g.dados.nome;
     const l = await App().listas();
@@ -1581,7 +1635,7 @@ const Grupos = (() => {
 
   return {
     ehTela, mostrar, podeSair, aoSincronizar, ir, abrirLista, abrirDoLancamento, abrirSaldos, abaAtual,
-    paraInicio, paraRelatorio, resumoInicio, cartaoLancamentos, sincronizar, pendentes, htmlVer, foiPago, paraSegurar, // V13
+    paraInicio, paraRelatorio, resumoInicio, cartaoLancamentos, sincronizar, pendentes, htmlVer, foiPago, paraSegurar, mostrarSaidas, // V13; v25: mostrarSaidas
     // usados nos testes
     _dividir: dividir, _calcular: calcular, _transferencias: transferencias, _minhasContas: minhasContas, _alterar: alterar // v17: teste da fila de gravação
   };

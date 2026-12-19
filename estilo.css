@@ -1902,3 +1902,42 @@ button.grupo-topo { padding-top: 8px; padding-bottom: 8px; margin-top: -8px; mar
 .ver-online b { display: block; font-size: 16px; } .ver-online small { color: #4b5563; font-size: 13px; }
 .ver-mapa .tx b.lugar-nome { display: block; font-size: 16px; }
 .ver-mapa .tx .end { display: block; font-size: 13px; font-weight: 500; color: #4b5563; margin: 2px 0 1px; }
+
+/* ===== v25: calendário com "R$" pequeno colado no valor do dia ===== */
+.cal-d .v .rs { font-size: .68em; font-weight: 700; margin-right: 1px; opacity: .85; }
+.cal-d .v { left: 1px; right: 1px; overflow: hidden; }
+/* v25: pessoa que saiu do grupo */
+.g-tag.t-saiu { background: #f1f2f4; color: #6b7785; border: 1px dashed #b8c0ca; }
+
+/* ===== v25: Configurações da câmera ===== */
+.cam-cfg-bt { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: #fff; border: 1px solid #d8dee8; border-radius: 14px; padding: 12px 14px; margin: 4px 0 6px; font: inherit; color: inherit; cursor: pointer; }
+.cam-cfg-bt .ic { font-size: 24px; } .cam-cfg-bt .tx { flex: 1; min-width: 0; } .cam-cfg-bt b { display: block; font-size: 16px; color: #1f2937; }
+.cam-cfg-bt small { color: #4b5563; font-size: 13px; } .cam-cfg-bt .seta { font-size: 22px; color: #9ca3af; }
+.cc-caixa { background: #fff; border: 1px solid #d8dee8; border-radius: 14px; padding: 14px; margin: 8px 0 16px; }
+.cc-caixa > .dica:first-child { margin-top: 0; }
+.cc-caixa .botao { width: 100%; }
+.cc-lentes { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 10px; }
+.cc-lentes span { min-width: 40px; height: 40px; border-radius: 20px; background: #1f2937; color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center; padding: 0 8px; box-sizing: border-box; }
+.cc-lentes span.um { color: #ffd54a; }
+.cc-off { opacity: .45; pointer-events: none; }
+.li-lin { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-bottom: 1px solid #e5e7eb; }
+.li-lin img, .li-lin .sem-img { width: 96px; height: 72px; object-fit: cover; border-radius: 10px; flex: none; border: 1px solid #d1d5db; background: #f3f4f6; }
+.li-lin .tx { flex: 1; font-size: 14px; min-width: 0; } .li-lin .tx b { display: block; font-size: 15px; }
+.li-lin select { width: 112px; padding: 6px; font-size: 15px; flex: none; }
+.li-lin .um { width: 112px; text-align: center; font-weight: 800; flex: none; }
+.li-ok { color: #166534; font-size: 12.5px; } .li-av { color: #92400e; font-size: 12.5px; }
+@media (max-width: 380px) { .li-lin img, .li-lin .sem-img { width: 72px; height: 54px; } .li-lin select, .li-lin .um { width: 96px; } }
+.camera-ident { position: absolute; left: 16px; right: 16px; bottom: calc(40px + env(safe-area-inset-bottom)); z-index: 5; background: rgba(17,24,39,.84); color: #fff; border-radius: 16px; padding: 16px; text-align: center; }
+.camera-ident b { display: block; font-size: 17px; margin-bottom: 6px; } .camera-ident p { margin: 0 0 12px; font-size: 14px; color: #e5e7eb; }
+.camera-ident p b { display: inline; font-size: inherit; margin: 0; }
+.camera-ident .botao { width: 100%; }
+.camera-ident .barra { height: 6px; border-radius: 3px; background: rgba(255,255,255,.25); overflow: hidden; margin-top: 10px; } .camera-ident .barra i { display: block; height: 100%; background: #ffd54a; transition: width .4s; }
+.camera.identificando .camera-baixo, .camera.identificando .camera-lentes { visibility: hidden; }
+
+/* ===== v25: Radar de Preços: só o menor e o maior; itens escondidos ===== */
+.rd-item .mn b, .rd-item .mx b { font-weight: 800; }
+.rd-item .mx { display: block; margin-top: 3px; color: #b3261e; font-weight: 700; font-size: 14.5px; }
+.rd-item .mx span { font-weight: 500; color: #8a4b46; }
+.rd-escondidos { display: block; width: calc(100% - 28px); margin: 16px 14px 90px; padding: 12px; border: 1px dashed #b8c0ca; border-radius: 12px; background: #f7f8fa; color: #4b5563; font: inherit; font-weight: 700; cursor: pointer; text-align: center; }
+.rd-esc-lista > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid #e5e7eb; }
+.rd-esc-lista span { font-weight: 600; color: #1f2937; } .rd-esc-lista small { display: block; color: #6b7280; font-weight: 500; font-size: 12.5px; }

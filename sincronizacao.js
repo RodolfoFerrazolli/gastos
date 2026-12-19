@@ -31,7 +31,8 @@ const Sync = (() => {
   const CAMPOS_SERVIDOR = ['endereco', 'participante', 'transcricao', 'observacaoIA', 'qtdFotos', 'temAudio', 'fonteDados', 'chaveNota',
     'enderecoDe', 'alteradoPor', 'cnpj', // V11: de onde veio o endereço; quem mexeu por último ("IA" = entrou direto: ✨)
     'notas', // v19: as notas de um lançamento com mais de uma nota
-    'notaNome', 'notaDoc', 'notaEndereco']; // v23: quem vendeu, como veio na nota (para aprender o estabelecimento)
+    'notaNome', 'notaDoc', 'notaEndereco', // v23: quem vendeu, como veio na nota (para aprender o estabelecimento)
+    'tipoLoja']; // v25: mercado, restaurante ou outro (o Radar de Preços usa só os de mercado)
   // Veículos (V4; a cor entrou na V5)
   const CAMPOS_VEICULO = ['montadora', 'modelo', 'ano', 'placa', 'cor', 'observacao', 'alteradoEm',
     'tanque', 'pneusInicio', // V12: capacidade do tanque e a troca antiga dos pneus

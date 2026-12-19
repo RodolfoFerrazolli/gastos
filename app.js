@@ -89,6 +89,14 @@
   // Histórico das versões (o mais novo primeiro). Aparece em Configurações > "O que há de novo"
   // e abre sozinho uma vez depois de cada atualização.
   const NOVIDADES = [
+    { titulo: 'Versão 25', itens: [
+      '📷 <b>Configurações da câmera:</b> em Configurações › Câmera. Lá ficam o “Usar a câmera do próprio celular” e as <b>lentes</b>: toque em <b>🔍 Identificar as lentes</b> uma vez, confira pela imagem e salve. Depois a câmera abre na hora, já com as lentes (0,6 · 1× · 3×…).',
+      '📅 <b>Calendário:</b> o valor de cada dia aparece com o <b>R$</b> (R$87, R$2,4 mil, R$1 mi). Quando não cabe, a letra diminui só naquele dia.',
+      '➕ O <b>+</b> da tela Lançamentos lança <b>no dia escolhido no calendário</b> (o “Lançar neste dia” saiu). Por foto, voz ou arquivo, vale a data da nota ou a que você falar; sem data, fica o dia escolhido.',
+      '👥 <b>Grupos</b> saiu da tela inicial. Se você usa, marque em Configurações › Tela inicial.',
+      '🚪 Qualquer pessoa do grupo pode <b>sair</b> quando quiser. As despesas e os pagamentos dela continuam no grupo (marcados “saiu”), e quem criou o grupo é avisado.',
+      '📡 <b>Radar de Preços:</b> cada item mostra só o <b>menor</b> e o <b>maior</b> preço, com a loja. Entram só as notas de mercado (sem restaurante e sem itens como “self service”, taxa ou frete). E dá para tocar num item e escolher <b>🚫 Não mostrar no Radar</b> (no fim da lista ficam os “Itens escondidos”).'
+    ] },
     { titulo: 'Versão 24', itens: [
       '📷 <b>Câmera com lentes:</b> no lugar do botão de trocar a câmera, agora tem os botões das lentes de trás do seu celular (ex.: <b>0,6 · 1× · 3×</b>). A câmera abre sempre no 1×, e o zoom com dois dedos aparece no botão (ex.: 1,8×). As lentes encontradas ficam em Configurações › Câmera.',
       '🔢 Nos campos de <b>valor e quantidade</b> só entram números e a vírgula. O ponto vira vírgula, e letras não fazem nada.',
@@ -1625,6 +1633,7 @@
     if (minha !== montagemInicio) return;
     if (!perfil || !perfil.token) { iniciarBoasVindas(motivoEntrada(perfil)); return; }
     $('ini-nome').textContent = 'Olá, ' + perfil.nome;
+    aplicarMostrarGrupos(); // v25
     const lancs = (await Banco.todos('lancamentos'))
       .filter(l => !l.excluirPendente)
       .sort((a, b) => (b.dataHora || 0) - (a.dataHora || 0));
@@ -1695,7 +1704,6 @@
             if (n === 1) { const r = (await Veiculos.paraRevisar())[0]; if (r) { Veiculos.abrirRegistro(r.id); return; } }
             abrirListaRevisar();
           },
-          lancarDia: (ms) => lancar('texto', { dia: ms }),
           aoMudar: () => renderInicio()
         });
         if (minha !== montagemInicio) return;
@@ -1925,8 +1933,17 @@
 
   // V10: o cartão da tela inicial abre a tela Lançamentos; lá, o "+" mostra Lançar por voz, por foto e por texto.
   // Depois de salvar, o "voltar" leva para a tela de onde a pessoa veio.
-  const LANCAR = { voz: () => abrirVoz(), foto: () => abrirFoto(), arquivo: () => abrirArquivo(), texto: (o) => abrirNovoTexto(o) }; // v18: arquivo
-  function lancar(tipo, opts) { if (LANCAR[tipo]) LANCAR[tipo](opts || {}); } // v20: opts.dia (o "＋ Lançar neste dia" do calendário)
+  const LANCAR = { voz: (o) => abrirVoz(o), foto: (o) => abrirFoto(o), arquivo: (o) => abrirArquivo(o), texto: (o) => abrirNovoTexto(o) }; // v18: arquivo
+  function lancar(tipo, opts) { if (LANCAR[tipo]) LANCAR[tipo](opts || {}); } // v20: opts.dia (o dia escolhido no calendário)
+  // v25: o "+" da tela Lançamentos lança no dia escolhido no calendário (hoje ou nenhum dia = como sempre)
+  function diaDoCalendario() {
+    if (telaAtual !== 'lancamentos' || VISTA.v !== 'cal' || typeof Calendario === 'undefined') return null;
+    const ms = Calendario.diaEscolhido();
+    if (!ms || new Date(ms).toDateString() === new Date().toDateString()) return null;
+    return ms;
+  }
+  // v25: num dia que não é hoje, a data do lançamento (se a nota ou o áudio não disser outra) é o meio-dia daquele dia
+  const meioDia = (ms) => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12, 0).getTime(); };
   $('tela-lancamentos').addEventListener('click', (e) => { // V15: filtro do extrato
     const b = e.target.closest('[data-ext]');
     if (!b) return;
@@ -1943,7 +1960,7 @@
       { valor: 'relatorio', id: 'lm-relatorio', icone: '📊', texto: 'Relatório (Excel ou PDF)', larga: true } // v19
     ]);
     if (tipo === 'relatorio') { quandoHistoricoPronto(() => RelLanc.abrir()); return; }
-    if (tipo) quandoHistoricoPronto(() => lancar(tipo));
+    if (tipo) { const dia = diaDoCalendario(); quandoHistoricoPronto(() => lancar(tipo, dia ? { dia } : {})); }
   });
   $('btn-lancamentos').addEventListener('click', () => { Calendario.voltarParaHoje(); exibirLancamentos(); }); // v21: entrando, o calendário abre em hoje
   // v20: Lista | Calendário (o app lembra a escolha)
@@ -2957,12 +2974,13 @@
   const Voz = { audios: [], fotos: [], gps: null, relogio: null, token: null, audioId: '', tocando: null };
   const MAX_AUDIOS = 6;
 
-  function abrirVoz() {
+  function abrirVoz(opts = {}) {
     if (!Gravador.suportado()) { toast('Este navegador não permite gravar áudio. Use o Chrome.', 4500); return; }
     pararAudioVoz();
     Voz.audios = [];
     Voz.fotos = [];
     Voz.gps = null;
+    Voz.dia = opts.dia || null; // v25: dia escolhido no calendário
     Voz.token = novoId();
     $('voz-mic').classList.remove('gravando');
     $('voz-mic').textContent = '🎤';
@@ -2971,7 +2989,7 @@
     renderFotosVoz();
     mostrarTela('voz');
     Rascunho.comecar(rascunhoVoz()); // v17
-    capturarGpsVoz(Voz.token);
+    if (!Voz.dia) capturarGpsVoz(Voz.token); // v25: num dia que passou, sem a localização
   }
 
   // a localização é registrada sem aparecer na tela
@@ -3100,7 +3118,7 @@
     const agora = Date.now();
     const gps = Voz.gps || {};
     const l = {
-      id: Voz.token || novoId(), origem: 'voz', status: 'aguardando_ia', dataHora: agora, criadoEm: agora, alteradoEm: agora, // v17: o id é o do rascunho
+      id: Voz.token || novoId(), origem: 'voz', status: 'aguardando_ia', dataHora: Voz.dia ? meioDia(Voz.dia) : agora, criadoEm: agora, alteradoEm: agora, // v17: o id é o do rascunho
       descricao: '', itens: [], valorTotal: null, categoria: '', meioPagamento: '', banco: '', titular: '', estabelecimento: '',
       lat: gps.lat != null ? gps.lat : null, lng: gps.lng != null ? gps.lng : null, precisao: gps.precisao != null ? gps.precisao : null,
       audiosVoz: Voz.audios.length, fotosNota: Voz.fotos.length, // v19: o servidor espera todos chegarem antes de chamar a IA
@@ -3168,6 +3186,7 @@
     return n;
   }
   async function abrirFoto(opcoes = {}) {
+    Foto.dia = opcoes.dia || null; // v25: dia escolhido no calendário
     const p = await Perfil.obter();
     if (p && p.servidorAntigo) {
       toast('O servidor ainda está na versão antiga e não lê notas por foto. Avise o organizador para atualizar o Apps Script.', 6000);
@@ -3180,7 +3199,7 @@
     renderFotoNota();
     mostrarTela('foto');
     Rascunho.comecar(rascunhoFoto()); // v17
-    obterLocalizacao().then(pos => { if (Foto.token === token) Foto.gps = pos; });
+    if (!Foto.dia) obterLocalizacao().then(pos => { if (Foto.token === token) Foto.gps = pos; });
     // v23: a câmera já abre (com o botão "Galeria" dentro). Fechou sem tirar foto: volta para onde estava.
     // Com a câmera do próprio celular (não dá para pôr botão nela), fica nesta tela, que tem a Galeria.
     if (opcoes.semCamera) return; // v23: recuperando o rascunho (as fotos já estão aqui)
@@ -3203,7 +3222,7 @@
     const agora = Date.now();
     const gps = Foto.gps || {};
     const l = {
-      id: Foto.token || novoId(), origem: 'foto', status: 'aguardando_ia', dataHora: agora, criadoEm: agora, alteradoEm: agora, // v17: o id é o do rascunho
+      id: Foto.token || novoId(), origem: 'foto', status: 'aguardando_ia', dataHora: Foto.dia ? meioDia(Foto.dia) : agora, criadoEm: agora, alteradoEm: agora, // v17: o id é o do rascunho
       descricao: '', itens: [], valorTotal: null, categoria: '', meioPagamento: '', banco: '', titular: '', estabelecimento: '',
       qrNota: qrDaNota(), fotosNota: Foto.fotos.length,
       lat: gps.lat != null ? gps.lat : null, lng: gps.lng != null ? gps.lng : null, precisao: gps.precisao != null ? gps.precisao : null,
@@ -3328,7 +3347,7 @@
     $('arq-salvar').disabled = !Arq.itens.length;
     Rascunho.mudou();
   }
-  async function abrirArquivo() {
+  async function abrirArquivo(opts = {}) {
     const p = await Perfil.obter();
     if (p && p.servidorAntigo) {
       toast('O servidor ainda está na versão antiga e não lê arquivos. Avise o organizador para atualizar o Apps Script.', 6000);
@@ -3336,12 +3355,13 @@
     }
     Arq.itens = [];
     Arq.gps = null;
+    Arq.dia = opts.dia || null; // v25: dia escolhido no calendário
     Arq.token = novoId();
     const token = Arq.token;
     renderArquivos();
     mostrarTela('arquivo');
     Rascunho.comecar(rascunhoArquivo());
-    obterLocalizacao().then(pos => { if (Arq.token === token) Arq.gps = pos; });
+    if (!Arq.dia) obterLocalizacao().then(pos => { if (Arq.token === token) Arq.gps = pos; });
   }
   $('arq-input').onchange = async (e) => {
     const lista = Array.from(e.target.files || []);
@@ -3371,7 +3391,7 @@
     const agora = Date.now();
     const gps = Arq.gps || {};
     const l = {
-      id: Arq.token || novoId(), origem: 'arquivo', status: 'aguardando_ia', dataHora: agora, criadoEm: agora, alteradoEm: agora,
+      id: Arq.token || novoId(), origem: 'arquivo', status: 'aguardando_ia', dataHora: Arq.dia ? meioDia(Arq.dia) : agora, criadoEm: agora, alteradoEm: agora,
       descricao: '', itens: [], valorTotal: null, categoria: '', meioPagamento: '', banco: '', titular: '', estabelecimento: '',
       qrNota: '', fotosNota: Arq.itens.length, // o servidor espera todos os arquivos chegarem
       lat: gps.lat != null ? gps.lat : null, lng: gps.lng != null ? gps.lng : null, precisao: gps.precisao != null ? gps.precisao : null,
@@ -3609,8 +3629,8 @@
     const p = await Perfil.obter();
     if (!p || !p.token) { iniciarBoasVindas(motivoEntrada(p)); return; }
     renderConta(p);
-    $('cfg-camera-sistema').checked = prefCameraSistema;
-    renderLentesCfg(); // v24
+    resumoCameraCfg(); // v25
+    $('cfg-mostrar-grupos').checked = await mostrarGrupos(); // v25
     // v18: dados móveis (o celular que não diz o tipo de internet vem marcado, com a explicação)
     $('cfg-dados-moveis').checked = Sync.usaDadosMoveis();
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -3629,26 +3649,124 @@
     if (e.target.checked) agendarSync(800);
     atualizarIconeSync();
   };
-  /** v24: Configurações › "Lentes encontradas" (o que a câmera do app identificou neste celular). */
-  async function renderLentesCfg() {
-    const g = await Camera.lentesGuardadas();
-    const t = $('cfg-lentes-txt');
-    if (!t) return;
-    if (!g || !Array.isArray(g.lentes)) { t.innerHTML = '📷 <b>Lentes:</b> abra a câmera do app uma vez para identificar.'; $('cfg-lentes-de-novo').classList.add('oculto'); return; }
-    const fat = [1].concat(g.lentes.map(l => l.fator)).filter((f, i, a) => a.indexOf(f) === i).sort((a, b) => a - b);
-    t.innerHTML = '📷 <b>Lentes encontradas:</b> ' + fat.map(f => esc(Camera.textoFator(f, true).replace(/^(0,\d)×$/, '$1'))).join(' · ') +
-      (fat.length === 1 ? ' <small>(o celular só libera a lente normal para o app)</small>' : '');
-    $('cfg-lentes-de-novo').classList.remove('oculto');
+  // ------------------------------------------------------------------
+  //  v25: CONFIGURAÇÕES DA CÂMERA (qual câmera usar e as lentes). As lentes são identificadas só aqui,
+  //  uma vez; a câmera abre sempre na hora, com as lentes salvas.
+  // ------------------------------------------------------------------
+  const textoLente = (f) => Camera.textoFator(f, true).replace(/^(0,\d)×$/, '$1');
+  function fatoresSalvos(g) {
+    if (!g) return null;
+    if (g.modo === 'zoom') return [g.lentes && g.lentes[0] ? g.lentes[0].fator : 0.6, 1];
+    return [1].concat((g.lentes || []).map(l => l.fator)).filter((f, i, a) => a.indexOf(f) === i).sort((a, b) => a - b);
   }
-  $('cfg-lentes-de-novo').onclick = async () => {
-    await Camera.esquecerLentes();
-    renderLentesCfg();
-    toast('Na próxima vez que você abrir a câmera do app, ele identifica as lentes de novo (aponte para algo com detalhes, como uma nota).', 5000);
-  };
+  async function resumoCameraCfg() {
+    const el = $('cfg-camera-resumo');
+    if (!el) return;
+    if (prefCameraSistema) { el.textContent = 'Câmera do próprio celular'; return; }
+    const fat = fatoresSalvos(await Camera.lentesGuardadas());
+    el.textContent = 'Câmera do app · lentes: ' + (!fat ? 'só o 1× (ainda não identificadas)' : fat.map(textoLente).join(' · '));
+  }
+  async function renderCameraCfg() {
+    $('cfg-camera-sistema').checked = prefCameraSistema;
+    const g = await Camera.lentesGuardadas();
+    const fat = fatoresSalvos(g);
+    const box = $('cc-lentes');
+    let h;
+    if (!g) {
+      h = '<p class="dica">Ainda não identificadas: na câmera aparece só o <b>1×</b>.</p>' +
+        '<button class="botao primario" type="button" data-cc="identificar">🔍 Identificar as lentes</button>' +
+        '<p class="dica">Faça uma vez: aponte para uma nota (ou algo com detalhes) e o app testa as câmeras de trás que o celular libera. Depois a câmera já abre com as lentes, na hora.</p>';
+    } else {
+      const chips = '<div class="cc-lentes">' + fat.map(f => `<span class="${f === 1 ? 'um' : ''}">${esc(textoLente(f))}</span>`).join('') + '</div>';
+      const texto = g.modo === 'zoom' ? 'Este celular troca de lente sozinho, pelo zoom (a câmera já abre com elas):'
+        : fat.length === 1 ? 'O celular só libera a lente normal (1×) para o app. Para aproximar, use a pinça (dois dedos).'
+          : 'Lentes salvas (a câmera já abre com elas):';
+      h = `<p class="dica">${texto}</p>${fat.length > 1 ? chips : ''}` +
+        '<button class="botao" type="button" data-cc="identificar">🔍 Identificar de novo</button>' +
+        '<p class="dica">Só precisa de novo se trocar de celular ou limpar os dados do Chrome.</p>';
+    }
+    box.innerHTML = h;
+    box.classList.toggle('cc-off', prefCameraSistema);
+    $('cc-lentes-nota').classList.toggle('oculto', !prefCameraSistema);
+  }
+  async function abrirCameraCfg() {
+    await renderCameraCfg();
+    mostrarTela('camera-cfg');
+  }
+  $('cfg-camera').onclick = () => abrirCameraCfg();
+  $('cc-voltar').onclick = () => voltar();
+  $('cc-lentes').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cc="identificar"]');
+    if (b) identificarLentes();
+  });
+  async function identificarLentes() {
+    if (!Camera.suportada()) { toast('Este navegador não deixa o app usar a câmera.', 4000); return; }
+    const r = await Camera.identificar();
+    if (!r) { if (telaAtual === 'camera-cfg') renderCameraCfg(); return; }
+    if (r.modo === 'zoom') { await renderCameraCfg(); toast(`Pronto: este celular troca de lente sozinho (${textoLente(r.fator)} e 1×).`, 4500); return; }
+    if (r.modo === 'uma') { await renderCameraCfg(); toast('O celular só libera a lente normal (1×) para o app.', 4500); return; }
+    await janelaLentes(r);
+  }
+  /** "Lentes encontradas": a miniatura de cada câmera, a medida e a lente (a pessoa confere e salva). */
+  async function janelaLentes(r) {
+    const OPS = [['', 'Não usar'], ['igual', 'igual à 1×'], ['0.5', '0,5'], ['0.6', '0,6'], ['0.7', '0,7'], ['2', '2×'], ['3', '3×'], ['5', '5×'], ['10', '10×']];
+    const cands = r.candidatos || [];
+    const nomeLente = (f) => (f < 1 ? `${textoLente(f)} (grande-angular)` : `${textoLente(f)} (zoom)`);
+    const linha = (c, i) => {
+      const img = c.miniatura ? `<img src="${c.miniatura}" alt="">` : '<span class="sem-img"></span>';
+      let st;
+      let ini = '';
+      if (!c.abriu) st = '<span class="li-av">⚠️ não abriu neste celular</span>';
+      else if (c.sugerido === 'igual') { st = '<span class="li-ok">✓ mostra a mesma imagem da 1×</span>'; ini = 'igual'; }
+      else if (c.sugerido) { st = `<span class="li-ok">✓ medida: ${esc(nomeLente(c.sugerido))}</span>`; ini = String(c.sugerido); }
+      else st = '<span class="li-av">⚠️ não deu para medir: escolha pela imagem</span>';
+      const sel = `<select data-cand="${i}" aria-label="Lente da câmera ${i + 2}"${c.abriu ? '' : ' disabled'}>` +
+        OPS.map(([v, t]) => `<option value="${v}"${v === ini ? ' selected' : ''}>${t}</option>`).join('') + '</select>';
+      return `<div class="li-lin">${img}<div class="tx"><b>Câmera ${i + 2}</b>${st}</div>${sel}</div>`;
+    };
+    const html = '<h2>Lentes encontradas</h2>' +
+      `<p class="dica">O celular liberou ${cands.length + 1} câmeras de trás. Confira pela imagem: a mais aberta (mostra mais coisa) é a 0,6; a mais fechada é a de zoom.</p>` +
+      `<div class="li-lin">${r.miniatura1 ? `<img src="${r.miniatura1}" alt="">` : '<span class="sem-img"></span>'}<div class="tx"><b>Câmera 1 (principal)</b><span class="li-ok">✓ a normal</span></div><span class="um">1×</span></div>` +
+      cands.map(linha).join('');
+    const escolha = await new Promise((ok) => {
+      abrirDialogo(`<div class="fundo-dialogo"><div class="dialogo lentes-dlg" role="dialog">${html}<div class="botoes coluna">` +
+        '<button class="botao primario" id="li-salvar">Salvar</button><button class="botao" id="li-de-novo">Identificar de novo</button><button class="botao" id="li-cancelar">Cancelar</button></div></div></div>',
+      () => ok(null), { fora: false });
+      $('li-salvar').onclick = () => {
+        const sel = Array.from($('dialogo').querySelectorAll('select[data-cand]')).map(x => ({ i: Number(x.dataset.cand), v: x.value }));
+        fecharDialogo(); ok({ salvar: sel });
+      };
+      $('li-de-novo').onclick = () => { fecharDialogo(); ok({ deNovo: true }); };
+      $('li-cancelar').onclick = () => { fecharDialogo(); ok(null); };
+    });
+    if (!escolha) { renderCameraCfg(); return; }
+    if (escolha.deNovo) { quandoHistoricoPronto(() => identificarLentes()); return; }
+    const lentes = escolha.salvar.filter(x => x.v && x.v !== 'igual' && cands[x.i] && cands[x.i].abriu)
+      .map(x => ({ deviceId: cands[x.i].deviceId, fator: Number(x.v), medido: cands[x.i].medido }));
+    const fat = lentes.map(l => l.fator);
+    if (new Set(fat).size !== fat.length) {
+      await avisar('Duas câmeras ficaram com a mesma lente. Só a primeira vai aparecer na câmera.');
+    }
+    await Camera.salvarLentes(r.assinatura, lentes);
+    await renderCameraCfg();
+    resumoCameraCfg();
+    const f = fatoresSalvos(await Camera.lentesGuardadas()) || [1];
+    toast(f.length > 1 ? 'Lentes salvas: ' + f.map(textoLente).join(' · ') : 'Salvo: a câmera vai mostrar só o 1×.', 3500);
+  }
   $('cfg-camera-sistema').onchange = async (e) => {
     prefCameraSistema = e.target.checked;
     await Banco.gravarConfig('cameraSistema', prefCameraSistema);
     toast(prefCameraSistema ? 'As fotos vão usar a câmera do celular.' : 'As fotos vão usar a câmera do app.');
+    renderCameraCfg();
+    resumoCameraCfg();
+  };
+  // v25: "Grupos" na tela inicial: escondido para todos, até a pessoa marcar em Configurações
+  async function mostrarGrupos() { try { return !!(await Banco.lerConfig('mostrarGrupos', false)); } catch (e) { return false; } }
+  async function aplicarMostrarGrupos() { $('btn-grupos').classList.toggle('oculto', !(await mostrarGrupos())); }
+  $('cfg-mostrar-grupos').onchange = async (e) => {
+    await Banco.gravarConfig('mostrarGrupos', e.target.checked);
+    aplicarMostrarGrupos();
+    toast(e.target.checked ? 'Pronto: “Grupos” aparece na tela inicial.' : 'Pronto: “Grupos” saiu da tela inicial.');
   };
   $('cfg-zap').onclick = async () => {
     const p = await Perfil.obter();

@@ -111,7 +111,9 @@ const Radar = (() => {
 
   async function sincronizar({ enviar = true } = {}) {
     const lista = await carregar();
-    const pend = lista.filter(x => x.sync === 'pendente');
+    let pend = lista.filter(x => x.sync === 'pendente');
+    // v25: o servidor antes da v24 trocaria o "esconder" por um "juntar": espera ele ser atualizado
+    try { const pf = await Perfil.obter(); if (pf && pf.versaoServidor && Number(pf.versaoServidor) < 24) pend = pend.filter(x => x.tipo !== 'esconde'); } catch (e) { /* segue */ }
     let r;
     try {
       r = await Api.chamar('radar', { itens: enviar ? pend.map(x => { const o = Object.assign({}, x); delete o.sync; return o; }) : [] }, { tempoMs: 30000 });
@@ -159,7 +161,22 @@ const Radar = (() => {
     return m;
   }
 
-  /** Os produtos, já juntados. Devolve { grupos: [...], porChave: Map, entradas }. */
+  // v25: o Radar compara só produtos de mercado. Ficam de fora os itens genéricos (refeição, taxa, frete…)
+  // e as notas de restaurante, lanchonete, bar…
+  const GENERICO = /^(self ?service|selfservice|rodizio|refeic|prato feito|prato do dia|pf$|pf |marmit|quentinha|buffet|bufe|couvert|taxa|gorjeta|servico|10 ?%|frete|entrega|embalage|sacol|diversos|desconto|acrescimo|troco|comida|almoco|jantar|kg (comida|refeicao)|comida a? ?kg|por kg|refeicao)/;
+  const ehGenerico = (k) => GENERICO.test(k) || /\bself ?service\b/.test(k);
+  const MERCADO = /\b(super ?mercados?|hiper ?mercados?|mercados?|mercadinhos?|mini ?mercados?|atacad\w*|atacarejo|atakarejo|hortifrut\w*|sacolao|feira|quitanda|acougue|casa de carnes|frigorifico|padaria|panificadora|panificacao|mercearia|emporio|armazem|assai|carrefour|makro|bompreco|pao de acucar|nicolau|mateus|gbarbosa|guanabara|sonda|tenda|roldao)\b/;
+  const RESTAURANTE = /\b(restaurantes?|lanchonete|lanches?|bar|boteco|pizzaria|pizzas?|churrascaria|churrasco|hamburgueria|burgers?|sushi|temakeria|pastelaria|cafeteria|sorveteria|acaiteria|self ?service|grill|bistro|cantina|espetinho|petiscaria|choperia|cervejaria|galeteria|marmitaria|creperia|ifood)\b/;
+  /** O tipo da loja: o que a leitura da nota disse (servidor v24) ou, nas notas antigas, pelo nome e pelos itens. */
+  function tipoLoja(l, loja) {
+    if (l.tipoLoja === 'mercado' || l.tipoLoja === 'restaurante' || l.tipoLoja === 'outro') return l.tipoLoja;
+    const n = semAcento([loja, l.estabelecimento, l.descricao].filter(Boolean).join(' ')).toLowerCase();
+    if (MERCADO.test(n)) return 'mercado';
+    if (RESTAURANTE.test(n)) return 'restaurante';
+    return (l.itens || []).length >= 4 ? 'mercado' : 'outro';
+  }
+
+  /** Os produtos, já juntados. Devolve { grupos: [...], porChave: Map, entradas, escondidos }. */
   async function produtos() {
     const entradas = (await carregar()).filter(x => !x.excluido);
     const lugares = await nomesDosLugares();
@@ -167,9 +184,11 @@ const Radar = (() => {
     (await Banco.todos('lancamentos')).forEach((l) => {
       if (l.excluirPendente || !(l.itens || []).length) return;
       const loja = lugares.get(l.id) || String(l.estabelecimento || '').trim() || 'Sem loja';
+      if (tipoLoja(l, loja) !== 'mercado') return; // v25
       const quando = l.dataHora || l.criadoEm || 0;
       l.itens.forEach((it) => {
         if (!it || !String(it.nome || '').trim()) return;
+        if (ehGenerico(chave(it.nome))) return; // v25
         const qtd = Number(it.qtd) > 0 ? Number(it.qtd) : 1;
         const valor = Number(it.valor);
         const unit = Number(it.unitario) > 0 ? Number(it.unitario) : (valor > 0 ? valor / qtd : 0);
@@ -202,7 +221,7 @@ const Radar = (() => {
       const g = k && porRaiz.get(pai.has(k) ? raiz(k) : k);
       if (g && (!g.entrada || (x.alteradoEm || 0) > (g.entrada.alteradoEm || 0))) g.entrada = x;
     });
-    const grupos = Array.from(porRaiz.values());
+    let grupos = Array.from(porRaiz.values());
     grupos.forEach((g) => {
       const conta = {};
       g.compras.forEach((c) => { conta[c.nome] = (conta[c.nome] || 0) + 1; });
@@ -213,9 +232,14 @@ const Radar = (() => {
       g.compras.sort((a, b) => b.quando - a.quando);
       nomeDe.set(g.id, g.nome);
     });
+    // v25: "Não mostrar no Radar"
+    const esc0 = new Set();
+    entradas.filter(x => x.tipo === 'esconde').forEach((x) => { (x.membros || []).forEach((m) => { const k = chave(m); if (k) esc0.add(k); }); });
+    const escondidos = grupos.filter(g => Array.from(g.chaves).some(k => esc0.has(k)));
+    grupos = grupos.filter(g => !escondidos.includes(g));
     const porChave = new Map();
     grupos.forEach(g => g.chaves.forEach(k => porChave.set(k, g)));
-    return { grupos, porChave, entradas };
+    return { grupos, porChave, entradas, escondidos };
   }
 
   /** As contas de um produto no período. */
@@ -303,8 +327,10 @@ const Radar = (() => {
   }
   async function htmlProdutos() {
     const P = await produtos();
+    const fimEscondidos = () => (P.escondidos.length
+      ? `<button type="button" class="rd-escondidos" data-rd="escondidos">🚫 Itens escondidos (${P.escondidos.length}) ›</button>` : '');
     if (!P.grupos.length) {
-      return '<div class="vazio">Nenhum item ainda.<br>Os itens aparecem aqui quando você lança uma <b>nota com itens</b> (foto da nota ou QR Code).</div>';
+      return '<div class="vazio">Nenhum item ainda.<br>Os itens aparecem aqui quando você lança uma <b>nota de mercado com itens</b> (foto da nota ou QR Code).</div>' + fimEscondidos();
     }
     const b = chave(R.busca);
     let lista = P.grupos.map(g => ({ g, r: resumo(g) })).filter(x => x.r && (!b || x.g.nomeK.includes(b) || x.g.nomes.some(n => n.k.includes(b))));
@@ -315,19 +341,16 @@ const Radar = (() => {
       h += `<div class="rd-sug"><span>🔗 <b>${np === 1 ? '1 par de itens' : np + ' pares de itens'}</b> ${np === 1 ? 'parece' : 'parecem'} ser o mesmo produto com nomes diferentes.</span>` +
         '<button class="botao pequeno" type="button" data-rd="parecidos">Conferir</button></div>';
     }
-    if (!lista.length) return h + `<div class="vazio">${b ? 'Nenhum item com esse nome.' : 'Nenhuma compra nesse período.'}</div>`;
+    if (!lista.length) return h + `<div class="vazio">${b ? 'Nenhum item com esse nome.' : 'Nenhuma compra nesse período.'}</div>` + (b ? '' : fimEscondidos());
     h += `<div class="rd-sec">${b ? 'Encontrados' : 'Os que você mais compra'}</div>`;
+    // v25: cada item só com o nome, o menor e o maior preço (uma compra só, ou o mesmo preço sempre: só o menor)
     h += lista.slice(0, 300).map(({ g, r }) => {
-      const pu = porUnidadeTxt(r, r.menor);
-      let ul = '';
-      if (r.cs.length > 1) {
-        const p = pct(r.ultimo.unit, r.menor.unit);
-        ul = `<div class="ul">Último: ${precoTxt(r, r.ultimo)} (${ddmm(r.ultimo.data)}) · ` +
-          (r.ultimo.unit <= r.menor.unit ? '<span class="igual">✓ o último foi o mais barato</span>' : `<span class="alta">${p > 0 ? p : '<1'}% acima do menor</span>`) + '</div>';
-      }
-      return `<button type="button" class="rd-item" data-rd-item="${esc(g.id)}"><span class="nm">${esc(g.nome)} <small>${App().plural(r.cs.length, '1 compra', '# compras')}</small></span>` +
-        `<span class="mn">🏆 Menor: ${precoTxt(r, r.menor)} <span>${pu ? '(' + pu + ') ' : ''}· ${esc(r.menor.loja)} · ${ddmm(r.menor.data)}</span></span>${ul}</button>`;
+      const mx = r.maior.unit > r.menor.unit
+        ? `<span class="mx">Maior: <b>${precoTxt(r, r.maior)}</b> <span>· ${esc(r.maior.loja)}</span></span>` : '';
+      return `<button type="button" class="rd-item" data-rd-item="${esc(g.id)}"><span class="nm">${esc(g.nome)}</span>` +
+        `<span class="mn">Menor: <b>${precoTxt(r, r.menor)}</b> <span>· ${esc(r.menor.loja)}</span></span>${mx}</button>`;
     }).join('');
+    if (!b) h += fimEscondidos();
     return h;
   }
   async function htmlCombustivel() {
@@ -419,9 +442,50 @@ const Radar = (() => {
       g.nomes.map(n => `<div><code>${esc(n.nome)}</code><small>${App().plural(n.n, '1 compra', '# compras')}</small></div>`).join('') + '</div>';
     h += '<div class="rd-acoes"><button class="botao" type="button" data-rd="juntar">🔗 Juntar com outro item</button>' +
       '<button class="botao" type="button" data-rd="nome">✏️ Mudar o nome</button>' +
-      (g.chaves.size > 1 ? '<button class="botao" type="button" data-rd="separar">✂️ Separar um nome</button>' : '') + '</div>';
+      (g.chaves.size > 1 ? '<button class="botao" type="button" data-rd="separar">✂️ Separar um nome</button>' : '') +
+      '<button class="botao" type="button" data-rd="esconder">🚫 Não mostrar no Radar</button></div>'; // v25
     $('rdi-corpo').innerHTML = h;
     return true;
+  }
+
+  // ---- v25: "Não mostrar no Radar" e "Itens escondidos" (vai e volta entre os celulares da conta) ----
+  async function esconderItem(id) {
+    const { g } = await acharGrupo(id);
+    if (!g) return;
+    const ok = await App().confirmar(`Não mostrar “${g.nome}” no Radar? Ele fica em “Itens escondidos”, no fim da lista, para mostrar de novo quando quiser.`, 'Não mostrar', 'Cancelar');
+    if (!ok) return;
+    await mudar((itens) => {
+      const e = { id: novoId(), tipo: 'esconde', nome: g.nome, membros: g.nomes.map(n => n.nome).slice(0, 40) };
+      tocar(e);
+      itens.push(e);
+    });
+    App().toast('Pronto: o item não aparece mais no Radar.');
+    App().voltar();
+  }
+  async function mostrarDeNovo(g) {
+    await mudar((itens) => {
+      itens.filter(x => !x.excluido && x.tipo === 'esconde' && (x.membros || []).some(m => g.chaves.has(chave(m)))).forEach((x) => { x.excluido = true; tocar(x); });
+    });
+  }
+  async function folhaEscondidos() {
+    const P = await produtos();
+    if (!P.escondidos.length) { renderRadar(); return; }
+    const lista = P.escondidos.slice().sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+    abrirFolha('<h3>Itens escondidos</h3><p class="sub">Não aparecem no Radar. Toque em <b>Mostrar</b> para voltar a ver.</p><div class="rd-esc-lista">' +
+      lista.map(g => `<div><span>${esc(g.nome)}<small>${App().plural(g.compras.length, '1 compra', '# compras')}</small></span>` +
+        `<button class="botao pequeno" type="button" data-rd-mostrar="${esc(g.id)}">Mostrar</button></div>`).join('') + '</div>' +
+      '<div class="botoes"><button class="botao primario" type="button" data-folha="fechar">Fechar</button></div>', (f) => {
+      f.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-rd-mostrar]');
+        if (!b) return;
+        const g = (await produtos()).escondidos.find(x => x.id === b.dataset.rdMostrar);
+        if (g) await mostrarDeNovo(g);
+        b.closest('div').remove();
+        App().toast('Pronto: o item volta a aparecer no Radar.');
+        if (!f.querySelector('[data-rd-mostrar]')) App().fecharDialogo();
+        renderRadar();
+      });
+    });
   }
 
   // ---- juntar, mudar o nome, separar ----
@@ -635,6 +699,7 @@ const Radar = (() => {
       const it = e.target.closest('[data-rd-item]');
       if (it) { ir('radar-item', { id: it.dataset.rdItem }); return; }
       if (e.target.closest('[data-rd="parecidos"]')) { ir('radar-parecidos', {}); return; }
+      if (e.target.closest('[data-rd="escondidos"]')) { folhaEscondidos(); return; } // v25
       const c = e.target.closest('[data-rd-comb]');
       if (c) { R.comb = c.dataset.rdComb; guardarFiltros(); renderRadar(); return; }
       const p = e.target.closest('[data-rd-posto]');
@@ -649,6 +714,7 @@ const Radar = (() => {
       if (b.dataset.rd === 'juntar') folhaJuntar(id);
       if (b.dataset.rd === 'nome') pedirNome(id);
       if (b.dataset.rd === 'separar') folhaSeparar(id);
+      if (b.dataset.rd === 'esconder') esconderItem(id); // v25
     });
     $('rdp-corpo').addEventListener('click', async (e) => {
       const j = e.target.closest('[data-rd-junta]');
@@ -672,6 +738,6 @@ const Radar = (() => {
     ehTela, ir, mostrar, podeSair, aoSincronizar, resumoInicio, sincronizar, pendentes,
     abrir: () => ir('radar', {}),
     // usados nos testes
-    _chave: chave, _tamanho: tamanho, _bonito: bonito, _parecido: (a, b) => parecido({ nomeK: chave(a) }, { nomeK: chave(b) }), _produtos: produtos, _pares: pares, _R: R
+    _chave: chave, _tamanho: tamanho, _tipoLoja: tipoLoja, _generico: (n) => ehGenerico(chave(n)), _bonito: bonito, _parecido: (a, b) => parecido({ nomeK: chave(a) }, { nomeK: chave(b) }), _produtos: produtos, _pares: pares, _R: R
   };
 })();

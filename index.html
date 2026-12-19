@@ -137,7 +137,7 @@
       <div class="bloco-topo"><div><div class="bloco-titulo">🚗 Veículos</div><div class="bloco-sub" id="ini-veiculos"></div></div><span class="seta" aria-hidden="true">›</span></div>
     </div>
     <!-- V9: grupos (despesas divididas) -->
-    <div class="bloco-ini" id="btn-grupos" role="button" tabindex="0">
+    <div class="bloco-ini oculto" id="btn-grupos" role="button" tabindex="0">
       <div class="bloco-topo"><div><div class="bloco-titulo">👥 Grupos</div><div class="bloco-sub" id="ini-grupos"></div></div><span class="seta" aria-hidden="true">›</span></div>
     </div>
     <div class="bloco-ini" id="btn-radar" role="button" tabindex="0">
@@ -374,10 +374,12 @@
       <button class="botao" id="cfg-contas-fixas" type="button">📌 Contas fixas</button>
       <p class="dica">Os postos, oficinas e outras localizações que você já usou. Dá para marcar os favoritos ⭐, corrigir o nome e marcar no mapa.</p>
 
+      <h3>Tela inicial</h3>
+      <label class="marcar"><input type="checkbox" id="cfg-mostrar-grupos"> 👥 Mostrar “Grupos” na tela inicial</label>
+      <p class="dica">Grupos serve para dividir as despesas de uma viagem ou de uma república entre várias pessoas: quem pagou, a parte de cada um e o acerto. Fica escondido para não ocupar espaço; marque se você usa.</p>
+
       <h3>Câmera</h3>
-      <label class="marcar"><input type="checkbox" id="cfg-camera-sistema"> Usar a câmera do próprio celular</label>
-      <p class="dica">Deixe desmarcado para usar a câmera do app (com foco automático, flash quando o celular permite e sem a tela “Repetir / OK”). Marque só se a câmera do app der problema neste celular.</p>
-      <div class="lentes-cfg" id="cfg-lentes"><span id="cfg-lentes-txt">📷 Lentes encontradas: …</span><button class="botao pequeno" type="button" id="cfg-lentes-de-novo">Identificar de novo</button></div>
+      <button class="cam-cfg-bt" type="button" id="cfg-camera"><span class="ic" aria-hidden="true">📷</span><span class="tx"><b>Configurações da câmera</b><small id="cfg-camera-resumo"></small></span><span class="seta" aria-hidden="true">›</span></button>
 
       <h3>Internet</h3>
       <label class="marcar dados"><input type="checkbox" id="cfg-dados-moveis"> 📶 Usar os dados móveis também (4G/5G)</label>
@@ -400,6 +402,24 @@
   </section>
 
   <!-- ============ GRUPOS (V9): despesas divididas ============ -->
+  <!-- v25: Configurações da câmera (qual câmera usar e as lentes) -->
+  <section id="tela-camera-cfg" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="cc-voltar" aria-label="Voltar">←</button>
+      <div class="topo-titulo">Configurações da câmera</div>
+      <span></span>
+    </header>
+    <div class="conteudo">
+      <h3>Qual câmera usar</h3>
+      <div class="cc-caixa">
+        <label class="marcar"><input type="checkbox" id="cfg-camera-sistema"> Usar a câmera do próprio celular</label>
+        <p class="dica">Deixe desmarcado para usar a câmera do app (com foco automático, flash quando o celular permite, as lentes e sem a tela “Repetir / OK”). Marque só se a câmera do app der problema neste celular.</p>
+      </div>
+      <h3>Lentes</h3>
+      <p class="dica oculto" id="cc-lentes-nota">As lentes valem só para a câmera do app (com a câmera do celular, use os botões dela).</p>
+      <div class="cc-caixa" id="cc-lentes"></div>
+    </div>
+  </section>
   <section id="tela-grupos" class="tela oculto">
     <header class="topo">
       <button class="botao-icone" id="gr-voltar" aria-label="Voltar">←</button>
@@ -771,6 +791,7 @@
     <div id="camera-msg" class="camera-msg oculto"></div>
     <button id="camera-zoom" class="camera-zoom oculto" type="button">1,0×</button>
     <div id="camera-lentes" class="camera-lentes oculto" role="group" aria-label="Lentes"></div>
+    <div id="camera-ident" class="camera-ident oculto"></div>
     <div class="camera-baixo">
       <span class="camera-vaga"><label id="camera-galeria" class="camera-galeria oculto" for="camera-galeria-input"><span class="q" aria-hidden="true">🖼️</span>Galeria</label></span>
       <button id="camera-disparo" class="camera-disparo" type="button" aria-label="Tirar foto"></button>
