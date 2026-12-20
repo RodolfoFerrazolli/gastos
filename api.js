@@ -3,7 +3,7 @@
 // =====================================================================
 // Versão do app (fica aqui, e não no config.js, para o config.js de quem já
 // instalou continuar valendo nas atualizações).
-const VERSAO_DO_APP = '25';
+const VERSAO_DO_APP = '26';
 
 const Api = (() => {
   class ErroRede extends Error {}

@@ -351,6 +351,8 @@
     </header>
     <div class="conteudo">
       <button class="botao novidades" id="cfg-novidades" type="button">✨ O que há de novo</button>
+      <button class="botao cfg-topo" id="cfg-video" type="button">🎬 Como usar o app</button>
+      <button class="botao cfg-topo cfg-hist" id="cfg-historico" type="button">🕘 Histórico</button>
 
       <label>Sua conta</label>
       <div class="conta-info" id="cfg-conta"></div>
@@ -403,6 +405,20 @@
 
   <!-- ============ GRUPOS (V9): despesas divididas ============ -->
   <!-- v25: Configurações da câmera (qual câmera usar e as lentes) -->
+  <!-- v26: HISTÓRICO -->
+  <section id="tela-historico" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="hs-voltar" aria-label="Voltar">←</button>
+      <div class="topo-titulo">🕘 Histórico</div>
+      <span></span>
+    </header>
+    <div class="conteudo">
+      <input class="hs-busca" id="hs-busca" type="search" placeholder="🔎 Buscar (ex.: almoço, Onix, 38,90)" autocomplete="off">
+      <div class="hs-chips" id="hs-chips"></div>
+      <div id="hs-corpo"></div>
+    </div>
+  </section>
+
   <section id="tela-camera-cfg" class="tela oculto">
     <header class="topo">
       <button class="botao-icone" id="cc-voltar" aria-label="Voltar">←</button>
@@ -846,6 +862,8 @@
   <script src="relatorio-lanc.js"></script>
   <script src="pedidos-fundo.js"></script>
   <script src="melhorias.js"></script>
+  <script src="video.js"></script>
+  <script src="historico.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

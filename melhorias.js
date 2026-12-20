@@ -102,7 +102,10 @@ const Melhorias = (() => {
     86: 'Cadastrar nova localização', // v21
     87: 'Configurações da câmera', // v25
     88: 'Configurações da câmera - Lentes encontradas', // v25
-    89: 'Radar - Itens escondidos' // v25
+    89: 'Radar - Itens escondidos', // v25
+    90: 'Histórico', // v26
+    91: 'Histórico - detalhe', // v26
+    92: 'Vídeo de introdução' // v26
   };
   const LISTA = { manutencao: 20, seguro: 23, ipva: 26, licenciamento: 28, multa: 30, outros: 32, galeria: 34 };
   const ITEM = { abastecimento: 19, manutencao: 21, seguro: 24, ipva: 27, licenciamento: 29, multa: 31, outros: 33, galeria: 35 };
@@ -112,7 +115,8 @@ const Melhorias = (() => {
     lancamentos: 41, 'v-relatorio': 42, 'v-desempenho': 45, 'v-pneus': 62, lugares: 63, lugar: 64,
     grupos: 47, 'grupo-despesa': 52, 'grupo-pessoa': 53, 'grupo-relatorio': 54,
     'grupo-acerto': 74, 'radar-item': 68, 'radar-parecidos': 69, // V16
-    'camera-cfg': 87 // v25
+    'camera-cfg': 87, // v25
+    historico: 90 // v26
   };
   const ABA_GRUPO = { despesas: 48, saldos: 49, acertar: 50, pessoas: 51, cobrar: 76 };
   // telas em que o ícone não aparece (ainda sem conta)
@@ -124,6 +128,8 @@ const Melhorias = (() => {
   function telaAtual() {
     let num = 0;
     if (visivel('visor')) num = 8;
+    else if (document.getElementById('iv-player') || document.querySelector('.dialogo.intro-video, .dialogo.iv-baixando')) num = 92; // v26
+    else if (document.querySelector('.dialogo.hs-det')) num = 91; // v26
     else if (document.querySelector('.aviso-pedido.feliz')) num = 60; // V10
     else if (document.querySelector('.aviso-pedido.triste')) num = 61;
     else if (document.querySelector('.folha-mais') && App().telaAtual() === 'lancamentos') num = 56;

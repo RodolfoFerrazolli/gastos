@@ -89,6 +89,12 @@
   // Histórico das versões (o mais novo primeiro). Aparece em Configurações > "O que há de novo"
   // e abre sozinho uma vez depois de cada atualização.
   const NOVIDADES = [
+    { titulo: 'Versão 26', itens: [
+      '🎬 <b>Como usar o app:</b> um vídeo curto (menos de 3 minutos) que mostra como lançar por voz, foto, arquivo e texto. Fica em Configurações, logo abaixo deste botão. Baixa uma vez (6 MB) e depois abre até sem internet.',
+      '🕘 <b>Histórico:</b> em Configurações. Mostra tudo o que foi feito na sua conta, em ordem: o que você lançou, o que a IA leu, o que foi alterado (antes → depois), o que foi excluído, os veículos, as localizações e as configurações. Lançamento excluído sem querer? Toque em <b>↩ Restaurar</b>. Alterou errado? Toque na alteração e em <b>↩ Voltar como estava antes</b>. Cada lançamento também mostra o histórico dele.',
+      '🎤 <b>Data falada no áudio:</b> se você falar a data (“no dia 10/12”, “ontem”, “sexta passada”), o lançamento fica com essa data e sempre fica para <b>revisar</b>, para você conferir.',
+      '📍 <b>Marcar no mapa</b> (editar localização): o mapa pequeno não fica mais por cima do mapa grande.'
+    ] },
     { titulo: 'Versão 25', itens: [
       '📷 <b>Configurações da câmera:</b> em Configurações › Câmera. Lá ficam o “Usar a câmera do próprio celular” e as <b>lentes</b>: toque em <b>🔍 Identificar as lentes</b> uma vez, confira pela imagem e salve. Depois a câmera abre na hora, já com as lentes (0,6 · 1× · 3×…).',
       '📅 <b>Calendário:</b> o valor de cada dia aparece com o <b>R$</b> (R$87, R$2,4 mil, R$1 mi). Quando não cabe, a letra diminui só naquele dia.',
@@ -780,6 +786,7 @@
     const devolver = () => { if (!tinhaCamada) history.pushState(estadoTela(), ''); };
     if (Lugares.mapaAberto()) { Lugares.fecharMapa(); devolver(); return; } // V12: mapa para marcar o lugar
     if (Visor.aberto()) { Visor.fechar(); devolver(); return; }      // foto aberta em tela cheia
+    if (Video.aberto()) { Video.fechar(); devolver(); return; }      // v26: vídeo de introdução
     if (Camera.aberta()) { Camera.cancelar(); devolver(); return; }  // câmera do app
     if (Recorte.aberto()) { Recorte.cancelar(); devolver(); return; } // tela de recorte
     if (tinhaCamada) return; // entrada que sobrou (ex.: a câmera fechou e o recorte não abriu): só some
@@ -854,6 +861,7 @@
     if (destino && Lugares.ehTela(destino.tela)) { Lugares.mostrar(destino.tela, destino.dados); return; } // V12
     if (destino && Radar.ehTela(destino.tela)) { Radar.mostrar(destino.tela, destino.dados); return; } // V15
     if (destino && ContasFixas.ehTela(destino.tela)) { ContasFixas.mostrar(); return; } // v20
+    if (destino && Historico.ehTela(destino.tela)) { Historico.mostrar(); return; } // v26
     if (destino && destino.tela === 'config') { abrirConfig(false); return; } // V12: voltando de Meus lugares
     if (destino && destino.tela === 'lancamentos') exibirLancamentos(false);
     else exibirInicio();
@@ -1038,7 +1046,8 @@
       const dados = { nome, senha, aparelho: await Aparelho.info() };
       if (criar) { dados.whatsapp = digitosZap($('bv-zap').value); dados.email = email; }
       const r = await Api.chamar(criar ? 'criarConta' : 'entrar', dados, { perfil: temp, tempoMs: 30000 });
-      await concluirEntrada(r, anterior, temp);
+      await concluirEntrada(r, anterior, temp, { criou: criar });
+      if (criar) Video.oferecer(r.conta.nome); // v26: "Quer assistir a um vídeo de introdução?"
     } catch (e) {
       if (e.codigo === 'cadastro_em_analise') {
         // V7: quem foi excluído e se cadastrou de novo: o organizador precisa aprovar
@@ -1064,7 +1073,7 @@
     ContasFixas.invalidar(); // v20
   }
 
-  async function concluirEntrada(r, anterior, temp) {
+  async function concluirEntrada(r, anterior, temp, { criou = false } = {}) {
     const contaAnterior = anterior && anterior.contaId;
     if (contaAnterior && contaAnterior !== r.conta.id) {
       // outra pessoa entrando neste celular: os dados da conta anterior saem daqui (continuam no servidor).
@@ -1092,7 +1101,7 @@
     try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) { /* opcional */ }
     pedidosSenha = [];
     exibirInicio();
-    toast(`Olá, ${r.conta.nome.split(' ')[0]}!`);
+    if (!criou) toast(`Olá, ${r.conta.nome.split(' ')[0]}!`); // v26: quem acabou de criar a conta vê o convite do vídeo
     // traz o histórico da conta (no Wi-Fi também envia o que estiver pendente neste celular)
     Sync.sincronizar(Sync.automatico() ? {} : { somenteBaixar: true });
     if (r.organizador) buscarPedidos(true);
@@ -3643,9 +3652,12 @@
   }
 
   $('cfg-novidades').onclick = () => abrirNovidades();
+  $('cfg-video').onclick = () => Video.assistir(); // v26
+  $('cfg-historico').onclick = () => Historico.ir(); // v26
   $('cfg-dados-moveis').onchange = (e) => { // v18
     Sync.definirDadosMoveis(e.target.checked);
     toast(e.target.checked ? 'Pronto: o app envia sozinho também nos dados móveis.' : 'Pronto: o app envia sozinho só no Wi-Fi.');
+    Historico.evento(e.target.checked ? 'Ligou “Usar os dados móveis também”' : 'Desligou “Usar os dados móveis também”', 'o app envia sozinho ' + (e.target.checked ? 'no Wi-Fi e nos dados móveis' : 'só no Wi-Fi')); // v26
     if (e.target.checked) agendarSync(800);
     atualizarIconeSync();
   };
@@ -3752,11 +3764,13 @@
     resumoCameraCfg();
     const f = fatoresSalvos(await Camera.lentesGuardadas()) || [1];
     toast(f.length > 1 ? 'Lentes salvas: ' + f.map(textoLente).join(' · ') : 'Salvo: a câmera vai mostrar só o 1×.', 3500);
+    Historico.evento('Salvou as lentes da câmera', f.map(textoLente).join(' · ')); // v26
   }
   $('cfg-camera-sistema').onchange = async (e) => {
     prefCameraSistema = e.target.checked;
     await Banco.gravarConfig('cameraSistema', prefCameraSistema);
     toast(prefCameraSistema ? 'As fotos vão usar a câmera do celular.' : 'As fotos vão usar a câmera do app.');
+    Historico.evento(prefCameraSistema ? 'Ligou “Usar a câmera do próprio celular”' : 'Desligou “Usar a câmera do próprio celular”'); // v26
     renderCameraCfg();
     resumoCameraCfg();
   };
@@ -3767,6 +3781,7 @@
     await Banco.gravarConfig('mostrarGrupos', e.target.checked);
     aplicarMostrarGrupos();
     toast(e.target.checked ? 'Pronto: “Grupos” aparece na tela inicial.' : 'Pronto: “Grupos” saiu da tela inicial.');
+    Historico.evento(e.target.checked ? 'Ligou “Mostrar Grupos na tela inicial”' : 'Desligou “Mostrar Grupos na tela inicial”'); // v26
   };
   $('cfg-zap').onclick = async () => {
     const p = await Perfil.obter();
@@ -3827,7 +3842,7 @@
     let armazenamento = '—';
     try {
       const e = await navigator.storage.estimate();
-      armazenamento = `${(e.usage / 1048576).toFixed(1)} MB usados`;
+      armazenamento = `${(e.usage / 1e6).toFixed(1).replace('.', ',')} MB usados`;
       if (navigator.storage.persisted && await navigator.storage.persisted()) armazenamento += ' (protegido)';
     } catch (x) { /* opcional */ }
     const itens = [
@@ -3847,8 +3862,9 @@
   // "Limpar dados": apaga do celular as fotos e os áudios que já estão no servidor (os gastos ficam);
   // os que ainda não foram enviados ficam até serem enviados e depois saem sozinhos
   function tamanhoTexto(bytes) {
-    if (bytes >= 1048576) return (bytes / 1048576).toFixed(1).replace('.', ',') + ' MB';
-    return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+    // v26: MB como o celular mostra (1 MB = 1.000.000 bytes)
+    if (bytes >= 1e6) return (bytes / 1e6).toFixed(1).replace('.', ',') + ' MB';
+    return Math.max(1, Math.round(bytes / 1000)) + ' KB';
   }
   $('cfg-lugares').onclick = () => Lugares.ir('lugares', {}); // V12
   $('cfg-contas-fixas').onclick = () => ContasFixas.ir(); // v20
@@ -3873,7 +3889,7 @@
   }
   function mb(bytes) {
     if (!bytes) return '0 MB';
-    return bytes < 1048576 ? tamanhoTexto(bytes) : (bytes / 1048576).toFixed(1).replace('.', ',') + ' MB';
+    return bytes < 1e6 ? tamanhoTexto(bytes) : (bytes / 1e6).toFixed(1).replace('.', ',') + ' MB';
   }
   async function renderEspaco() {
     const el = $('cfg-espaco');
@@ -3898,8 +3914,10 @@
     const partes = r.enviados && r.esperando
       ? `<div class="lin sep"><span>Já enviados (dá para apagar)</span><b>${mb(r.enviados)}</b></div><div class="lin"><span>Esperando o envio (ficam)</span><b>${mb(r.esperando)}</b></div>`
       : r.enviados ? `<div class="lin sep"><span>Já enviados (dá para apagar)</span><b>${mb(r.enviados)}</b></div>` : '';
-    el.innerHTML = `<div class="tot"><span>📦 Guardado neste celular</span><b>${mb(r.total)}</b></div>` +
-      `<div class="barra">${barra}</div>${linhas}${partes}${ok}` +
+    const vid = await Video.tamanho(); // v26
+    const linhaVid = vid ? `<div class="lin"><span><i class="pt" style="background:#9ca3af"></i>🎬 Vídeo de introdução</span><b>${mb(vid)}</b></div>` : '';
+    el.innerHTML = `<div class="tot"><span>📦 Guardado neste celular</span><b>${mb(r.total + vid)}</b></div>` +
+      `<div class="barra">${barra}</div>${linhas}${linhaVid}${partes}${ok}` +
       (app ? `<small class="tudo">O app inteiro ocupa <b>${mb(Math.max(app, r.total))}</b> neste celular (contando o próprio app e os lançamentos, que não são apagados).</small>` : '');
     $('cfg-limpar').textContent = r.enviados ? `🧹 Limpar dados (liberar ${mb(r.enviados)})` : '🧹 Limpar dados';
   }
@@ -3907,20 +3925,22 @@
   // v19: ao tocar em "Limpar dados", escolher o que apagar (tudo vem marcado)
   $('cfg-limpar').onclick = async () => {
     const { r, arqs } = await contarEspaco();
-    if (!r.enviados) {
+    const vid = await Video.tamanho(); // v26: o vídeo de introdução (só sai se a pessoa marcar)
+    if (!r.enviados && !vid) {
       toast(arqs.length ? 'Não há fotos, áudios nem arquivos para apagar agora: tudo ainda está esperando o envio.' : 'Não há fotos, áudios nem arquivos guardados neste celular.', 4500);
       return;
     }
     const marcados = new Set(TIPOS_ESPACO.filter(t => r.porTipo[t.tipo].nEnv).map(t => t.tipo));
     const montar = () => {
-      const tot = TIPOS_ESPACO.reduce((s, t) => s + (marcados.has(t.tipo) ? r.porTipo[t.tipo].bytesEnv : 0), 0);
+      const tot = TIPOS_ESPACO.reduce((s, t) => s + (marcados.has(t.tipo) ? r.porTipo[t.tipo].bytesEnv : 0), 0) + (marcados.has('video') ? vid : 0);
       const ops = TIPOS_ESPACO.map(t => {
         const x = r.porTipo[t.tipo];
         const on = marcados.has(t.tipo);
         const vazio = !x.nEnv;
         return `<button type="button" class="lp-op ${on ? 'on' : 'off'}" data-lp="${t.tipo}"${vazio ? ' disabled' : ''}><span class="cx">${on ? '✓' : ''}</span><span class="ic">${t.ic}</span>` +
           `<span class="tx"><b>${t.nome}</b><small>${vazio ? 'nada para apagar' : plural(x.nEnv, t.um, t.varios) + ' (' + t.desc + ')'}</small></span><span class="mb">${mb(x.bytesEnv)}</span></button>`;
-      }).join('');
+      }).join('') + (vid ? `<button type="button" class="lp-op ${marcados.has('video') ? 'on' : 'off'}" data-lp="video"><span class="cx">${marcados.has('video') ? '✓' : ''}</span><span class="ic">🎬</span>` +
+        `<span class="tx"><b>Vídeo de introdução</b><small>“Como usar o app” (baixa de novo se for assistir)</small></span><span class="mb">${mb(vid)}</span></button>` : '');
       return '<h2>🧹 Limpar dados</h2><p class="exp-sub">Escolha o que apagar <b>deste celular</b>. Tudo continua guardado no servidor (dá para ver de novo com internet).</p>' + ops +
         `<div class="lp-tot"><span>Vai liberar</span><b>${mb(tot)}</b></div>` +
         `<p class="lp-nota">Só sai o que já foi enviado.${r.esperando ? ` O que ainda está esperando o envio (${mb(r.esperando)}) fica, e sai sozinho depois de enviado.` : ''} Os gastos continuam aqui.</p>` +
@@ -3945,6 +3965,7 @@
     });
     if (!escolha || !escolha.size) return;
     let liberados = 0;
+    if (escolha.has('video')) { await Video.apagar(); liberados += vid; } // v26
     for (const a of arqs) {
       if (!escolha.has(tipoEspaco(a))) continue;
       const atual = await Banco.obter('arquivos', a.id);
@@ -3959,6 +3980,7 @@
       await Banco.gravar('arquivos', atual);
     }
     if (liberados) await Banco.gravarConfig('ultimaLimpeza', { em: Date.now(), bytes: liberados });
+    Historico.evento('Limpou dados do celular', [liberados ? mb(liberados) + ' liberados' : '', Array.from(escolha).map(t => ({ foto: 'fotos', audio: 'áudios', documento: 'arquivos', video: 'vídeo de introdução' })[t]).join(', ')].filter(Boolean).join(' · ')); // v26
     toast(liberados ? `Pronto: ${mb(liberados)} liberados.` : 'Pronto.', 4500);
     renderInfo();
   };
@@ -4444,6 +4466,11 @@
     $('ver-sub').textContent = r.sub || '';
     $('ver-editar').classList.toggle('oculto', !r.podeEditar);
     $('ver-corpo').innerHTML = r.corpo;
+    // v26: "🕘 Histórico deste lançamento" (vem do servidor; sem internet, não aparece)
+    if (dados.tipo === 'lanc' || dados.tipo === 'reg') {
+      $('ver-corpo').insertAdjacentHTML('beforeend', '<div class="ver-hist" id="ver-hist"></div>');
+      Historico.secaoVer(dados.id, $('ver-hist'));
+    }
     mostrarTela('ver', { empilhar, dados });
     return true;
   }

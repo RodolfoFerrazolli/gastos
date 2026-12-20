@@ -947,6 +947,8 @@ const Sync = (() => {
       if (typeof Radar !== 'undefined') await item(() => Radar.sincronizar({ enviar: !somenteBaixar }), resumo, 'radar');
       // C) v20: contas fixas (aparecem no calendário) vão e voltam para os outros celulares da conta
       if (typeof ContasFixas !== 'undefined') await item(() => ContasFixas.sincronizar({ enviar: !somenteBaixar }), resumo, 'contas fixas');
+      // H) v26: o que só o celular sabe (configurações, Limpar dados) vai para o Histórico da conta
+      if (typeof Historico !== 'undefined' && !somenteBaixar) await item(() => Historico.enviarEventos(), resumo, 'histórico');
 
       // 6) novidades do servidor (histórico da conta, outros celulares, IA, administrador, endereços, listas)
       const desde = (await Banco.lerConfig('desde', 0)) || 0;

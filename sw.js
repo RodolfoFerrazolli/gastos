@@ -2,7 +2,7 @@
 //  SERVICE WORKER — permite abrir o app sem internet.
 //  Ao publicar uma versão nova dos arquivos, aumente o número abaixo.
 // =====================================================================
-const VERSAO = 'gastos-v25';
+const VERSAO = 'gastos-v26';
 // V12: o envio dos pedidos de melhoria continua aqui, mesmo com o app fechado (quando a internet voltar)
 try { importScripts('./config.js', './pedidos-fundo.js'); } catch (e) { /* sem o envio em segundo plano */ }
 const ARQUIVOS = [
@@ -37,6 +37,8 @@ const ARQUIVOS = [
   './exportar.js',
   './relatorio-lanc.js', // v19
   './melhorias.js',
+  './video.js', // v26 (o vídeo em si NÃO entra aqui: só é baixado quando a pessoa quer assistir)
+  './historico.js', // v26
   './pedidos-fundo.js',
   './vendor/html2canvas.min.js',
   './app.js',
