@@ -302,11 +302,10 @@ const Grupos = (() => {
   }
   /** Manda o que mudou aqui e traz os grupos de que a conta participa. Devolve { recusados, semServidor }. */
   async function sincronizar({ enviar = true } = {}) {
-    const antes = await ler();
-    const alts = enviar ? Object.values(antes.objetos).filter(o => o.pendente).map(paraEnvio) : [];
+    const ctx = await prepararEnvio({ enviar });
     let r;
     try {
-      r = await Api.chamar('sincronizarGrupos', { alteracoes: alts }, { tempoMs: 60000 });
+      r = await Api.chamar('sincronizarGrupos', ctx.corpo, { tempoMs: 60000 });
     } catch (e) {
       if (e instanceof Api.ErroServidor && e.codigo === 'acao_desconhecida') {
         await mudar((st) => { st.semServidor = true; });
@@ -314,7 +313,18 @@ const Grupos = (() => {
       }
       throw e;
     }
-    const enviados = new Map(alts.map(a => [a.id, a.alteradoEm]));
+    return aplicarResposta(r, ctx);
+  }
+  /** v27: o que falta enviar (vai junto com o resto, num pedido só). recuperar: depois que uma cópia de segurança foi restaurada, vai tudo. */
+  async function prepararEnvio({ enviar = true } = {}) {
+    const antes = await ler();
+    const recuperar = enviar && antes.recuperar === true;
+    const alts = !enviar ? [] : Object.values(antes.objetos).filter(o => (recuperar ? o.noServidor || o.pendente : o.pendente)).map(paraEnvio);
+    if (recuperar) alts.forEach((a) => { const o = antes.objetos[a.id]; a.alteradoEm = Math.max(Number(o.baseEm) || 0, o.pendente ? Number(o.alteradoEm) || 0 : 0) || Number(o.alteradoEm) || 1; });
+    return { antes, alts, recuperar, corpo: recuperar ? { recuperar: true, alteracoes: alts } : { alteracoes: alts } };
+  }
+  async function aplicarResposta(r, { antes, alts, recuperar }) {
+    const enviados = new Map(alts.map(a => [a.id, recuperar && antes.objetos[a.id] ? antes.objetos[a.id].alteradoEm : a.alteradoEm]));
     const recusados = new Map((r.recusados || []).map(x => [x.id, x.motivo]));
     await mudar((st) => { // o que mudou enquanto a resposta não vinha continua na fila
       const novo = {};
@@ -1635,7 +1645,7 @@ const Grupos = (() => {
 
   return {
     ehTela, mostrar, podeSair, aoSincronizar, ir, abrirLista, abrirDoLancamento, abrirSaldos, abaAtual,
-    paraInicio, paraRelatorio, resumoInicio, cartaoLancamentos, sincronizar, pendentes, htmlVer, foiPago, paraSegurar, mostrarSaidas, // V13; v25: mostrarSaidas
+    paraInicio, paraRelatorio, resumoInicio, cartaoLancamentos, sincronizar, prepararEnvio, aplicarResposta, pendentes, htmlVer, foiPago, paraSegurar, mostrarSaidas, // V13; v25: mostrarSaidas
     // usados nos testes
     _dividir: dividir, _calcular: calcular, _transferencias: transferencias, _minhasContas: minhasContas, _alterar: alterar // v17: teste da fila de gravação
   };

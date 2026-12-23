@@ -21,7 +21,9 @@
   function aplicar(el, colado) {
     const casas = Number(el.dataset.num || 0);
     const antes = el.value;
-    const podeNeg = /^\s*-/.test(el.dataset.numAntes || ''); // um valor negativo que já existia (ex.: desconto) não perde o sinal
+    // v27: o "–" num item do lançamento vira (ou desvira) desconto: o campo fica só com os números e avisa a linha
+    const sinal = !!el.dataset.sinal && /[-\u2010-\u2015\u2212]/.test(antes);
+    const podeNeg = !el.dataset.sinal && /^\s*-/.test(el.dataset.numAntes || ''); // um valor negativo que já existia (ex.: desconto) não perde o sinal
     const novo = limpar(antes, casas, colado, podeNeg);
     if (novo !== antes) {
       let pos = el.selectionStart == null ? antes.length : el.selectionStart;
@@ -30,6 +32,7 @@
       try { pos = Math.min(vale, novo.length); el.setSelectionRange(pos, pos); } catch (e) { /* alguns tipos de campo */ }
     }
     el.dataset.numAntes = el.value;
+    if (sinal) el.dispatchEvent(new CustomEvent('sinal', { detail: { colado: !!colado } }));
   }
   document.addEventListener('focusin', (e) => { const el = e.target; if (el && el.matches && el.matches('input[data-num]')) el.dataset.numAntes = el.value; }, true);
   document.addEventListener('beforeinput', (e) => {
@@ -89,6 +92,15 @@
   // Histórico das versões (o mais novo primeiro). Aparece em Configurações > "O que há de novo"
   // e abre sozinho uma vez depois de cada atualização.
   const NOVIDADES = [
+    { titulo: 'Versão 27', itens: [
+      '🕘 <b>Histórico com botões:</b> alterou errado? Toque em <b>↩ Voltar como estava antes</b>. Lançou errado? <b>🗑️ Excluir</b>. Excluiu sem querer? <b>↩ Restaurar</b>. O app sempre pergunta antes, e o que você fizer também fica anotado. O modelo do celular não aparece mais.',
+      '📍 <b>Localização sozinha:</b> digitou o Estabelecimento, o app procura onde ele fica (nas suas localizações, nas lojas online e na internet) e mostra um <b>✓</b> verde quando acha. Escolheu à mão? Aí fica a que você escolheu.',
+      '🏷️ <b>Descontos:</b> o desconto geral da nota vira um item “Desconto”; o desconto de um produto já vem descontado no preço dele. Lançando à mão, tecle <b>–</b> na quantidade, no preço ou no valor do item e ele vira desconto; tecle <b>–</b> de novo e volta ao normal.',
+      '🔑 <b>Trocar senha:</b> dá para <b>desconectar os outros celulares</b> na hora (se você perdeu ou vendeu um). Senha nova precisa de 6 letras ou números; a sua de hoje continua valendo.',
+      '✏️ <b>Nada se perde ao editar:</b> se a IA terminar de ler a nota, ou outro celular mudar o lançamento, enquanto ele está aberto, o app junta tudo. O que você digitou sempre vale.',
+      '⚠️ Se o servidor não aceitar alguma coisa, a tela inicial mostra o que foi e o motivo.',
+      '⚡ O app usa bem menos internet para sincronizar e, num celular novo, os seus lançamentos chegam bem mais rápido.'
+    ] },
     { titulo: 'Versão 26', itens: [
       '🎬 <b>Como usar o app:</b> um vídeo curto (menos de 3 minutos) que mostra como lançar por voz, foto, arquivo e texto. Fica em Configurações, logo abaixo deste botão. Baixa uma vez (6 MB) e depois abre até sem internet.',
       '🕘 <b>Histórico:</b> em Configurações. Mostra tudo o que foi feito na sua conta, em ordem: o que você lançou, o que a IA leu, o que foi alterado (antes → depois), o que foi excluído, os veículos, as localizações e as configurações. Lançamento excluído sem querer? Toque em <b>↩ Restaurar</b>. Alterou errado? Toque na alteração e em <b>↩ Voltar como estava antes</b>. Cada lançamento também mostra o histórico dele.',
@@ -576,12 +588,13 @@
   /**
    * Diálogo com campos. aoConfirmar(valores) devolve '' (deu certo) ou a mensagem de erro (o diálogo continua aberto).
    */
-  function dialogoCampos({ titulo, texto = '', campos, sim = 'Salvar', mostrarSenha = false, aoConfirmar }) {
+  function dialogoCampos({ titulo, texto = '', campos, sim = 'Salvar', mostrarSenha = false, marcar = null, aoConfirmar }) { // v27: marcar = uma caixinha com explicação
     return new Promise((ok) => {
       abrirDialogo(`<div class="fundo-dialogo"><div class="dialogo" role="dialog"><h2>${esc(titulo)}</h2>${texto ? `<p class="dica">${esc(texto)}</p>` : ''}` +
         campos.map(c => `<label for="${c.id}">${esc(c.rotulo)}</label><input id="${c.id}" type="${c.tipo || 'text'}"` +
           `${c.inputmode ? ` inputmode="${c.inputmode}"` : ''} autocomplete="${c.autocomplete || 'off'}" placeholder="${esc(c.placeholder || '')}" value="${esc(c.valor || '')}">`).join('') +
         (mostrarSenha ? '<label class="marcar"><input type="checkbox" id="dlg-mostrar"> Mostrar senha</label>' : '') +
+        (marcar ? `<label class="marcar com-texto"><input type="checkbox" id="${marcar.id}"${marcar.marcado ? ' checked' : ''}><span><b>${esc(marcar.titulo)}</b><small>${esc(marcar.texto)}</small></span></label>` : '') +
         `<p class="erro" id="dlg-erro"></p><div class="botoes"><button class="botao" id="dlg-nao">Cancelar</button>` +
         `<button class="botao primario" id="dlg-sim">${esc(sim)}</button></div></div></div>`, () => ok(false));
       campos.forEach((c) => {
@@ -595,6 +608,7 @@
       $('dlg-sim').onclick = async () => {
         const valores = {};
         campos.forEach((c) => { valores[c.id] = $(c.id).value; });
+        if (marcar) valores[marcar.id] = $(marcar.id).checked;
         $('dlg-sim').disabled = true;
         let erro = '';
         try { erro = await aoConfirmar(valores); } catch (e) { erro = e.message; }
@@ -927,7 +941,7 @@
     $('bv-bloco-email').classList.toggle('oculto', !criar);
     $('bv-esqueci').classList.toggle('oculto', criar);
     $('bv-senha').setAttribute('autocomplete', criar ? 'new-password' : 'current-password');
-    $('bv-senha').placeholder = criar ? 'Mínimo 4 dígitos ou letras' : 'Sua senha';
+    $('bv-senha').placeholder = criar ? 'Mínimo 6 letras ou números' : 'Sua senha';
     $('bv-comecar').textContent = criar ? 'Criar conta' : 'Entrar';
     $('bv-dica').textContent = criar
       ? 'Guarde o nome e a senha: com eles você entra na sua conta em qualquer celular.'
@@ -1024,7 +1038,7 @@
     const erro = (m) => { $('bv-erro').textContent = m; };
     erro('');
     if (!nomeValido(nome)) return erro(criar ? 'Informe nome e sobrenome.' : 'Informe o nome e sobrenome da sua conta.');
-    if (senha.length < 4) return erro(criar ? 'A senha precisa ter pelo menos 4 caracteres.' : 'Digite sua senha.');
+    if (criar ? senha.length < 6 : !senha) return erro(criar ? 'A senha precisa ter pelo menos 6 letras ou números.' : 'Digite sua senha.'); // v27 (as senhas de antes continuam valendo)
     if (criar && senha !== $('bv-senha2').value) return erro('As duas senhas não estão iguais.');
     if (criar && !zapValido($('bv-zap').value)) return erro('Informe seu WhatsApp com DDD (ex.: (83) 99999-8888).');
     const email = normalizarEmail($('bv-email').value);
@@ -1068,7 +1082,11 @@
     await Banco.limpar('arquivos');
     await Banco.limpar('veiculos');
     await Banco.limpar('registros');
-    for (const k of ['desde', 'ultimaSync', 'ultimoErro', 'iaLimite', 'grupos', 'lugares', 'contasFixas']) await Banco.apagar('config', k);
+    // v27: também o Radar, o histórico, os pedidos do 🐞, os avisos de grupos e os compartilhamentos (ficavam para a próxima pessoa)
+    for (const k of ['desde', 'ultimaSync', 'ultimoErro', 'iaLimite', 'grupos', 'lugares', 'contasFixas', 'radar', 'radarFiltros', 'histCache', 'histEventos',
+      'melhoriasPendentes', 'pedidosRespondidos', 'avisosPedidosVistos', 'pedidosVistos', 'gruposSaidas', 'compartilhamentos', 'compartilhamentosPendentes',
+      'consumoFechado', 'carimbo', 'epoca', 'temRecusados']) await Banco.apagar('config', k);
+    Historico.esquecer();
     Lugares.invalidar();
     ContasFixas.invalidar(); // v20
   }
@@ -1198,7 +1216,7 @@
     const senha = $('es-senha').value;
     erroEsqueci('');
     if (codigo.length !== 6) return erroEsqueci('Digite o código de 6 números que chegou no seu WhatsApp.');
-    if (senha.length < 4) return erroEsqueci('A senha nova precisa ter pelo menos 4 caracteres.');
+    if (senha.length < 6) return erroEsqueci('A senha nova precisa ter pelo menos 6 letras ou números.');
     if (senha !== $('es-senha2').value) return erroEsqueci('As duas senhas não estão iguais.');
     if (!navigator.onLine) return erroEsqueci('Sem internet. Conecte o celular e tente de novo.');
     const { anterior, aparelhoId } = await aparelhoParaConta();
@@ -1287,7 +1305,7 @@
   function descricaoLanc(l) {
     const nota = l.origem === 'foto';
     const arq = l.origem === 'arquivo'; // v18
-    let desc = l.descricao || (l.itens && l.itens.length ? l.itens.map(i => i.nome).filter(Boolean).join(', ') : '');
+    let desc = l.descricao || (l.itens && l.itens.length ? l.itens.filter(i => !ehDesconto(i)).map(i => i.nome).filter(Boolean).join(', ') : '');
     if (!desc) {
       desc = l.status === 'aguardando_ia' ? (arq ? 'Arquivo aguardando leitura' : nota ? 'Nota aguardando leitura' : 'Áudio aguardando interpretação')
         : l.status === 'erro_ia' ? (arq ? 'Arquivo não lido' : nota ? 'Nota não lida' : 'Áudio não interpretado') : (l.categoria || 'Lançamento');
@@ -1733,6 +1751,7 @@
     if (!Api.urlConfigurada()) html.push(alerta('vermelho', 'O app ainda não tem o endereço do servidor. Avise o organizador (arquivo config.js).'));
     if (perfil.codigoInvalido) html.push(alerta('vermelho', 'O código do grupo mudou. Peça ao organizador o link novo do app e abra-o neste celular.'));
     if (swEsperando) html.push(alerta('azul', 'Há uma nova versão do app.', 'Atualizar', 'atualizar-app'));
+    html.push(await cartaoRecusados()); // v27
     // organizador: pedidos de senha nova (manda o código pelo WhatsApp da pessoa)
     const vistos = await Banco.lerConfig('pedidosVistos', []);
     pedidosSenha.filter(pd => !vistos.includes(pd.contaId + '|' + pd.codigo)).forEach((pd) => {
@@ -1779,6 +1798,63 @@
     trocarHtml($('alertas'), html.join(''));
   }
 
+  /** v27: "1 lançamento não foi aceito pelo servidor", com o motivo (só depois de 3 recusas seguidas; antes, o app tenta sozinho). */
+  let recusadosNaTela = [];
+  async function cartaoRecusados() {
+    const lista = await Sync.recusados();
+    recusadosNaTela = lista;
+    if (!lista.length) return '';
+    const x = lista[0];
+    const nomes = { lancamentos: ['1 lançamento não foi aceito', 'lançamentos'], registros: ['1 gasto do veículo não foi aceito', 'gastos dos veículos'],
+      veiculos: ['1 veículo não foi aceito', 'veículos'], arquivos: ['1 foto ou áudio não foi aceito', 'fotos ou áudios'] };
+    const so = lista.every(y => y.loja === x.loja);
+    const titulo = lista.length === 1 ? nomes[x.loja][0] : `${lista.length} ${so ? nomes[x.loja][1] : 'itens'} não foram aceitos`;
+    const linhas = lista.slice(0, 3);
+    const det = [];
+    for (const y of linhas) det.push(`<span class="rec-l">${esc(await nomeRecusado(y))}</span><span class="rec-m">Motivo: ${esc(motivoRecusa(y))}</span>`);
+    return `<div class="alerta-caixa laranja coluna recusados"><span><b>⚠️ ${esc(titulo)} pelo servidor.</b></span>${det.join('')}` +
+      (lista.length > 3 ? `<span class="rec-m">e mais ${lista.length - 3}</span>` : '') +
+      '<div class="linha-botoes"><button class="botao pequeno" data-acao="recusado-abrir">Abrir</button><button class="botao pequeno" data-acao="recusado-tentar">Tentar de novo</button></div></div>';
+  }
+  async function donoDoRecusado(y) {
+    if (y.loja !== 'arquivos') return y;
+    for (const loja of ['lancamentos', 'registros', 'veiculos']) { const o = await Banco.obter(loja, y.obj.lancamentoId); if (o) return { loja, id: o.id, obj: o }; }
+    return y;
+  }
+  async function nomeRecusado(y) {
+    const d = await donoDoRecusado(y);
+    const o = d.obj || {};
+    const pre = y.loja === 'arquivos' ? (y.obj.tipo === 'audio' ? 'Áudio de ' : y.obj.tipo === 'documento' ? 'Arquivo de ' : 'Foto de ') : (o.excluirPendente ? 'Exclusão de ' : '');
+    if (d.loja === 'lancamentos') return pre + [descricaoLanc(o), o.valorTotal != null ? brl(o.valorTotal) : ''].filter(Boolean).join(' · ');
+    if (d.loja === 'veiculos') return pre + [o.modelo, o.placa].filter(Boolean).join(' · ');
+    if (d.loja === 'registros') { const v = await Banco.obter('veiculos', o.veiculoId); return pre + [o.descricao || (o.tipo === 'abastecimento' ? 'Abastecimento' : 'Gasto'), v ? v.modelo : '', o.valor != null ? brl(o.valor) : ''].filter(Boolean).join(' · '); }
+    return pre || 'item';
+  }
+  function motivoRecusa(y) {
+    if (y.codigo === 'erro_servidor') return 'o servidor teve um problema para guardar. O app continua tentando; se não resolver, mande um pedido pelo 🐞.';
+    if (y.codigo === 'sem_permissao' && y.loja === 'registros') return 'você não tem mais acesso a este veículo. Fale com o dono dele.';
+    const m = String(y.motivo || 'o servidor não disse o motivo').trim();
+    return m.charAt(0).toLowerCase() + m.slice(1) + (/[.!?]$/.test(m) ? '' : '.');
+  }
+  async function abrirRecusado() {
+    const y = recusadosNaTela[0];
+    if (!y) return;
+    const d = await donoDoRecusado(y);
+    if (d.loja === 'lancamentos') { if (d.obj.excluirPendente) { toast('Este lançamento está sendo excluído.'); return; } await editarLancamento(d.id); }
+    else if (d.loja === 'registros') await Veiculos.abrirRegistro(d.id);
+    else if (d.loja === 'veiculos') Veiculos.ir('veiculo', { veiculoId: d.id });
+  }
+  async function tentarRecusados() {
+    toast('Tentando de novo…', 20000);
+    await Sync.esperarParar(15000);
+    const r = await Sync.sincronizar({ manual: true, silencioso: true });
+    const ainda = await Sync.recusados();
+    if (r && r.ignorado === 'offline') toast('Sem internet no momento.');
+    else if (r && r.erro) toast(r.erro, 5000);
+    else toast(ainda.length ? 'Ainda não foi aceito: ' + motivoRecusa(ainda[0]) : 'Pronto: foi aceito.', ainda.length ? 6000 : 3000);
+    if (naPrincipal()) renderInicio();
+  }
+
   // ---- ícone de sincronização no topo: vermelho = falta enviar, amarelo = enviando, verde = tudo certo
   let rotuloRelogio = null;
   function rotulo(texto, cor, ms) {
@@ -1822,6 +1898,8 @@
     if (!b) return;
     const acao = b.dataset.acao;
     if (acao === 'abrir-config') abrirConfig();
+    if (acao === 'recusado-abrir') { abrirRecusado(); return; } // v27
+    if (acao === 'recusado-tentar') { tentarRecusados(); return; }
     if (acao === 'pedido-ok') {
       const vistos = (await Banco.lerConfig('pedidosVistos', [])).concat(b.dataset.pedido).slice(-50);
       await Banco.gravarConfig('pedidosVistos', vistos);
@@ -2119,6 +2197,7 @@
   const catLugarDoForm = () => { const c = $('f-cat').value; return c === 'Combustível' ? 'posto' : (c || ''); };
   /** A localização (da pessoa) com o nome do Estabelecimento: a da categoria; senão, de qualquer categoria. */
   async function lugarDoForm() {
+    if (Form.localEscolhido && Form.lugarManual) { const g = await Lugares.porId(Form.lugarManual); if (g) return g; } // v27: a escolhida pela pessoa não muda mais sozinha
     const estab = $('f-estab').value.trim();
     if (!estab) return null;
     const cat = catLugarDoForm();
@@ -2140,6 +2219,110 @@
     return cands[0];
   }
   const textoCoord = (p) => `${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}`;
+
+  // ------------------------------------------------------------------
+  //  v27: digitou o Estabelecimento: o app procura a localização sozinho. Primeiro nas localizações da pessoa, depois nas lojas
+  //  online conhecidas e, por último, na internet (perto do GPS ou, sem ele, na cidade dos lançamentos daqueles dias).
+  //  Escolheu à mão no campo "Localização": nada muda mais sozinho.
+  //  Form.busca = { nome, estado: 'procurando' | 'achou' | 'nao' | '', promessa }; Form.achado = o que veio da internet.
+  // ------------------------------------------------------------------
+  const SEM_LUGAR = /^(uber|99|99 ?pop|99 ?app|indrive|in drive|cabify|blablacar|taxi|taxista|moto ?taxi|sem parar|veloe|conectcar)\b/; // serviços sem loja
+  const procuradas = new Map(); // o que já foi procurado enquanto o app está aberto
+  let relogioBusca = null;
+  let servidorSemProcura = false;
+  /** Dá para o app trocar a localização? (não, se a pessoa escolheu, se o endereço veio da nota ou se foi marcado no mapa) */
+  function podeProcurarLocal() {
+    const l = Form.l;
+    if (!l || Form.localEscolhido) return false;
+    if (Form.modo === 'novo') return true;
+    return !((Lugares.temPonto(l) || l.endereco) && (l.enderecoDe === 'mapa' || /nota|sefaz|ia|xml/i.test(l.enderecoDe || '') || (l.endereco && (l.origem === 'foto' || l.origem === 'arquivo') && l.enderecoDe !== 'gps')));
+  }
+  /** Resolvido sem a internet: uma localização da pessoa (com o ponto no mapa ou online) ou uma loja online conhecida. */
+  async function resolvidoAqui(nome) {
+    const g = await lugarDoForm();
+    if (g && (g.online || Lugares.temPonto(g))) return true;
+    if (Form.ambiguo) return true; // mais de uma com esse nome: a pessoa escolhe
+    return !g && Lugares.conhecidaOnline(nome) && (!Form.l || Form.l.online !== false);
+  }
+  function digitouEstab() {
+    clearTimeout(relogioBusca);
+    Form.detectado = null;
+    const nome = $('f-estab').value.trim();
+    if (!Form.busca || Lugares._normalizar(Form.busca.nome) !== Lugares._normalizar(nome)) Form.achado = null;
+    const chave = Lugares._normalizar(nome);
+    if (!podeProcurarLocal() || chave.length < 3 || SEM_LUGAR.test(chave)) { Form.busca = null; renderLocalForm(); return; }
+    if (Form.busca && Lugares._normalizar(Form.busca.nome) === chave && Form.busca.estado !== 'procurando') { Form.busca.nome = nome; renderLocalForm(); return; }
+    Form.busca = { nome, estado: 'procurando' };
+    renderLocalForm();
+    relogioBusca = setTimeout(procurarLocal, 800); // espera a pessoa parar de digitar
+  }
+  /** Procura o que está escrito agora. A promessa (o achado, ou null) fica em Form.busca: se a pessoa salvar antes, o app completa depois. */
+  function procurarLocal() {
+    clearTimeout(relogioBusca);
+    const b = Form.busca;
+    if (!b || b.estado !== 'procurando') return null;
+    if (b.promessa) return b.promessa;
+    const token = Form.token;
+    const l = Form.l;
+    const ref = Form.modo === 'novo' ? (Lugares.temPonto(Form.gps) ? Form.gps : null) : (Lugares.temPonto(l) ? l : null);
+    const fim = (estado, achado) => {
+      b.estado = estado;
+      if (Form.token === token && Form.busca === b) { Form.achado = achado || null; renderLocalForm(); }
+      return achado || null;
+    };
+    b.promessa = (async () => {
+      if (Form.busca === b && await resolvidoAqui(b.nome)) return fim('achou');
+      if (servidorSemProcura || !navigator.onLine || !Api.urlConfigurada()) return fim('');
+      const cidade = await Lugares.cidadeDoDia(deInputLocal($('f-data').value) || Date.now());
+      if (!ref && !cidade) return fim('');
+      const chave = Lugares._normalizar(b.nome) + '|' + (ref ? Number(ref.lat).toFixed(2) + ',' + Number(ref.lng).toFixed(2) : cidade);
+      if (!procuradas.has(chave)) {
+        try {
+          const r = await Api.chamar('procurarLoja', Object.assign({ nome: b.nome }, ref ? { lat: ref.lat, lng: ref.lng } : { cidade }), { tempoMs: 15000 });
+          procuradas.set(chave, (r && r.achou) || null);
+        } catch (e) {
+          if (e && e.codigo === 'acao_desconhecida') servidorSemProcura = true; // o servidor ainda é o de antes
+          return fim('');
+        }
+      }
+      const a = procuradas.get(chave);
+      return a ? fim('achou', Object.assign({}, a, { nomeBusca: b.nome, de: ref ? (Form.modo === 'novo' ? 'gps' : 'lanc') : 'cidade' })) : fim('nao');
+    })();
+    return b.promessa;
+  }
+  /** Põe no lançamento o ponto e o endereço da localização achada na internet, e ela passa a ser uma das localizações da pessoa. */
+  async function usarAchado(l, a) {
+    Object.assign(l, { lat: a.lat, lng: a.lng, precisao: null, endereco: a.endereco || '', enderecoDe: a.endereco ? 'mapa' : '', enderecoMapa: a.endereco || '' });
+    const nome = Lugares._normalizar(a.nome) === Lugares._normalizar(l.estabelecimento) ? a.nome : l.estabelecimento;
+    try { await Lugares.marcarPontoDoNome(nome, Lugares.catDeLanc(l), { lat: a.lat, lng: a.lng, endereco: a.endereco || '' }); } catch (e) { /* o lançamento já tem o ponto */ }
+  }
+  /** Salvou antes de a procura terminar: quando a localização chega, ela entra no lançamento (se ele não foi mexido de novo). */
+  async function completarLocalDepois(id, marca, nome, promessa) {
+    let a = null;
+    try { a = await promessa; } catch (e) { a = null; }
+    if (!a) return;
+    const l = await Banco.obter('lancamentos', id);
+    if (!l || l.excluirPendente || l.salvoEm !== marca || l.online === true || Lugares._normalizar(l.estabelecimento) !== Lugares._normalizar(nome)) return;
+    await usarAchado(l, a);
+    l.alteradoEm = Date.now();
+    l.sync = 'pendente';
+    await Banco.gravar('lancamentos', l);
+    toast(`📍 Localização encontrada: ${a.nome}`, 3000);
+    if (naPrincipal()) renderInicio();
+    agendarSync(500);
+  }
+  const NOMES_ONLINE = { mercadolivre: 'Mercado Livre', aliexpress: 'AliExpress', ifood: 'iFood' };
+  function nomeOnline(t) {
+    const k = Lugares._normalizar(t).replace(/ /g, '');
+    const x = Object.keys(NOMES_ONLINE).find(n => k.startsWith(n));
+    return x ? NOMES_ONLINE[x] : t.toLowerCase().replace(/(^|\s)(\S)/g, (m, a, c) => a + c.toUpperCase());
+  }
+  function iconeDoNome(nome) {
+    const k = Lugares._normalizar(nome);
+    const cat = catLugarDoForm();
+    return /mercad|atacad|hortifruti|quitanda|mercearia/.test(k) ? '🛒' : /farmac|drogar|droga/.test(k) ? '💊' : /posto|auto ?posto/.test(k) ? '⛽'
+      : /padaria|panific|restauran|lanchon|pizza|churrasc|burg|bar\b|cafe|sorvet|acai/.test(k) ? '🍽️' : /hotel|pousada|hostel/.test(k) ? '🏨' : cat ? Lugares.infoCat(cat).ic : '📍';
+  }
   /** O endereço do GPS de agora (o servidor procura; sem internet fica a coordenada). */
   async function enderecoDoGps(token) {
     const p = Form.gps;
@@ -2154,6 +2337,7 @@
     const b = $('f-local');
     if (!b || !Form.l || (telaAtual !== 'form' && Form.l == null)) return;
     const token = Form.token;
+    const vez = Form.vezLocal = (Form.vezLocal || 0) + 1; // v27: duas chamadas ao mesmo tempo: só a última escreve na tela
     const l = Form.l;
     const estab = $('f-estab').value.trim();
     // o GPS reconheceu uma localização da pessoa (só no lançamento novo, com o Estabelecimento vazio): já vem escolhida
@@ -2169,15 +2353,31 @@
     }
     Form.ambiguo = 0;
     let g = await lugarDoForm();
-    if (Form.token !== token) return;
+    if (Form.token !== token || Form.vezLocal !== vez) return;
     // revisando/editando: o lançamento já tem o ponto dele e a localização com esse nome fica longe: mostra o do lançamento
-    if (g && !g.online && Form.modo !== 'novo' && !Form.localEscolhido && Lugares.temPonto(l) && (!Lugares.temPonto(g) || Lugares.distancia(l, g) > 300)) g = null;
+    if (g && !g.online && Form.modo !== 'novo' && !Form.localEscolhido && !Form.busca && Lugares.temPonto(l) && (!Lugares.temPonto(g) || Lugares.distancia(l, g) > 300)) g = null;
     Form.lugarId = g ? g.id : null;
     let ic = '📍';
     let titulo;
     let linha = '';
     let classe = '';
-    if (g) {
+    // v27: o que a procura achou (na internet, só se não houver uma localização da pessoa com o ponto dela)
+    const busca = Form.busca;
+    const achado = busca && Form.achado && (!g || (!g.online && !Lugares.temPonto(g))) ? Form.achado : null;
+    const online = !g && !!estab && !Form.localEscolhido && l.online !== false && Lugares.conhecidaOnline(estab);
+    const manual = !!(Form.localEscolhido && g);
+    if (achado) {
+      ic = iconeDoNome(achado.nome);
+      titulo = achado.nome;
+      const dist = achado.m != null ? `, ${Lugares.textoDistancia(achado.m)} de ${achado.de === 'lanc' ? 'onde você lançou' : 'você'}` : '';
+      linha = ['🔎 Achado na internet' + dist, achado.endereco].filter(Boolean).join(' · ');
+      classe = 'conhecido';
+    } else if (online) {
+      ic = '🌐';
+      titulo = nomeOnline(estab);
+      linha = '🌐 Loja online · sem endereço';
+      classe = 'conhecido';
+    } else if (g) {
       ic = Lugares.infoCat(g.categoria).ic;
       titulo = g.nome;
       classe = 'conhecido';
@@ -2187,13 +2387,21 @@
       else if (Form.detectado && Form.detectado.g.id === g.id) linha = ['📍 Você está aqui', Lugares.textoDistancia(Form.detectado.d), g.endereco].filter(Boolean).join(' · ');
       else if (Lugares.temPonto(g)) linha = g.endereco || (g.pontoAprendido ? '📍 aprendida pelo GPS dos seus lançamentos' : '📍 marcada no mapa');
       else { linha = 'Ainda não marcada no mapa: dá para marcar depois, em Configurações › Minhas localizações'; classe = 'sem-local'; }
+      if (busca && !manual && classe === 'conhecido' && !g.online) linha = 'Sua localização' + (g.endereco ? ' · ' + g.endereco : ''); // v27
+      if (manual && estab && !g.chaves.has(Lugares._normalizar(estab)) && classe === 'conhecido') linha = 'Você escolheu: não muda mais sozinha, mesmo mudando o Estabelecimento';
     } else if (Form.ambiguo && estab) {
       titulo = estab;
       linha = `Você tem ${Form.ambiguo} localizações com esse nome: toque e escolha a certa.`;
       classe = 'coord';
+    } else if (busca && busca.estado === 'procurando') { // v27
+      ic = '🔎';
+      titulo = `Procurando “${estab}”…`;
+      linha = 'Nas suas localizações e na internet';
+      classe = 'vazio buscando';
     } else if (Form.modo === 'novo' && Lugares.temPonto(Form.gps)) {
       titulo = Form.gpsEndereco || textoCoord(Form.gps);
-      linha = 'Onde você está agora (GPS). Nenhuma localização sua aqui: toque para escolher.';
+      linha = busca && busca.estado === 'nao' ? `Não achei “${estab}”: fica onde você está agora (GPS). Toque para escolher outra.`
+        : 'Onde você está agora (GPS). Nenhuma localização sua aqui: toque para escolher.';
       classe = 'coord';
       enderecoDoGps(token);
     } else if (Form.modo !== 'novo' && (Lugares.temPonto(l) || l.endereco)) {
@@ -2201,8 +2409,12 @@
       const de = l.enderecoDe || '';
       linha = de === 'mapa' ? '🗺️ Marcada no mapa. Toque para trocar.'
         : /nota|sefaz|ia|xml/i.test(de) || ((l.origem === 'foto' || l.origem === 'arquivo') && l.endereco && de !== 'gps') ? '🧾 Endereço da nota. Toque para trocar.'
-          : 'Pelo GPS, na hora em que você lançou. Se não foi aqui, toque e escolha a localização certa.';
+          : (busca && busca.estado === 'nao' ? `Não achei “${estab}”: fica o GPS` : 'Pelo GPS') + ', na hora em que você lançou. Se não foi aqui, toque e escolha a localização certa.';
       classe = 'coord';
+    } else if (busca && busca.estado === 'nao') { // v27
+      titulo = `Não achei “${estab}”`;
+      linha = 'Toque para escolher uma localização sua, marcar no mapa ou cadastrar';
+      classe = 'vazio';
     } else {
       titulo = Form.modo === 'novo' && Form.buscandoGps ? 'Buscando a localização…' : 'Toque para escolher a localização';
       classe = 'vazio';
@@ -2210,12 +2422,16 @@
     b.className = 'campo-posto' + (classe ? ' ' + classe : '');
     b.innerHTML = `<span class="cp-ic" aria-hidden="true">${ic}</span><span class="cp-tx"><b>${esc(titulo)}</b>${linha ? `<small>${esc(linha)}</small>` : ''}</span>` +
       '<span class="cp-seta" aria-hidden="true">▾</span>';
+    // v27: o aviso ao lado de "Localização": procurando…, ✓ achou, não achei ou escolhida por você
+    const st = manual ? 'mao' : !busca || Form.ambiguo ? '' : achado || online || (g && classe !== 'sem-local') ? 'ok' : busca.estado === 'procurando' ? 'busca' : busca.estado === 'nao' ? 'nao' : '';
+    $('f-local-st').innerHTML = !st ? '' : `<span class="lc-st ${st}">` + { busca: '<i></i>procurando…', ok: '<i>✓</i>achou', nao: 'não achei', mao: '✋ escolhida por você' }[st] + '</span>';
   }
   /** Escolheu (ou o GPS reconheceu) uma localização: o nome vai para o Estabelecimento. */
   async function escolherLocalForm(g, pelaPessoa) {
     if (!g) return;
     $('f-estab').value = g.nome;
     Form.lugarId = g.id;
+    if (pelaPessoa) { Form.lugarManual = g.id; Form.busca = null; Form.achado = null; clearTimeout(relogioBusca); } // v27
     if (pelaPessoa) { Form.localEscolhido = true; Form.alterado = true; if (!Form.detectado || Form.detectado.g.id !== g.id) Form.detectado = null; }
     // a categoria ainda vazia: vem a da localização
     if (!$('f-cat').value) {
@@ -2256,7 +2472,8 @@
       (favs.length ? '<div class="pf-sec">⭐ Favoritas</div>' + favs.map(linha).join('') : '') +
       (outros.length ? '<div class="pf-sec">Outras localizações que você já usou</div>' + outros.map(linha).join('') : '') +
       (!todos.length ? '<p class="dica" style="margin:10px 2px 0">Nenhuma ainda. Cadastre a primeira.</p>' : '') +
-      '<div class="pf-acoes"><button class="botao" type="button" id="lf-cadastrar">✏️ Cadastrar nova localização</button>' +
+      '<div class="pf-acoes">' + (Form.localEscolhido ? '<button class="botao" type="button" id="lf-sozinho">🔎 Procurar pelo nome do Estabelecimento</button>' : '') + // v27
+      '<button class="botao" type="button" id="lf-cadastrar">✏️ Cadastrar nova localização</button>' +
       '<button class="botao pf-gerenciar" type="button" id="lf-gerenciar"><span>⚙️ Gerenciar localizações</span><small>mudar, juntar ou excluir</small></button></div></div></div>',
     () => { /* só fecha */ }, { fora: true });
     const caixa = $('dialogo');
@@ -2275,6 +2492,12 @@
         }
       };
     });
+    if ($('lf-sozinho')) $('lf-sozinho').onclick = () => { // v27: desfaz a escolha feita à mão
+      fecharDialogo();
+      if (Form.token !== token) return;
+      Form.localEscolhido = false; Form.lugarManual = ''; Form.lugarId = null; Form.cadastradoAgora = ''; Form.busca = null;
+      digitouEstab();
+    };
     $('lf-cadastrar').onclick = () => { fecharDialogo({ passar: true }); if (Form.token === token) cadastrarLocalNovo(); };
     $('lf-gerenciar').onclick = () => { fecharDialogo(); quandoHistoricoPronto(() => Lugares.ir('lugares', catLugarDoForm() ? { cat: catLugarDoForm() } : {})); };
   }
@@ -2377,7 +2600,8 @@
     });
   }
   $('f-cat').addEventListener('change', () => renderLocalForm());
-  $('f-estab').addEventListener('change', () => { Form.detectado = null; renderLocalForm(); });
+  $('f-estab').addEventListener('input', digitouEstab); // v27
+  $('f-estab').addEventListener('change', () => { Form.detectado = null; renderLocalForm(); if (Form.busca && Form.busca.estado === 'procurando') procurarLocal(); });
   // v23: "Na nota: …" embaixo do estabelecimento e o aviso de que o app está aprendendo
   let relogioEstab = null;
   async function renderEstabNota() {
@@ -2455,6 +2679,7 @@
     await renderFotosForm();
     Form.lugarId = null;
     Form.localEscolhido = false; // v21
+    Form.lugarManual = ''; Form.busca = null; Form.achado = null; clearTimeout(relogioBusca); // v27
     Form.jaDetectou = false;
     Form.detectado = null;
     Form.cadastradoAgora = '';
@@ -2463,6 +2688,8 @@
     renderLocalForm(); // v21
     $('form-salvar').textContent = Form.modo === 'revisar' ? 'Confirmar' : 'Salvar';
     $('form-excluir').classList.toggle('oculto', Form.modo === 'novo');
+    Form.mostrado = lerCamposForm(); // v27: para saber o que a pessoa mudou
+    Form.leituraChegou = false;
   }
 
   async function renderCaixaIA() {
@@ -2554,32 +2781,89 @@
     $('f-itens').appendChild(div);
   }
   // item: nome; quantidade × preço de cada = valor (o valor é calculado sozinho)
+  // v27: desconto. Na nota, o desconto de um produto já vem descontado no preço dele (item.desconto = quanto foi); o desconto geral é um item
+  // com o valor negativo. À mão: o "–" na quantidade, no preço ou no valor transforma a linha em desconto (vermelha, sempre 1); o "–" de novo desfaz.
+  const ehDesconto = (i) => !!i && i.valor != null && Number(i.valor) < 0;
+  const brlDesconto = (v) => '– ' + brl(Math.abs(v));
+  const SEM_TECLA_MENOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1); // o teclado de números do iPhone não tem o "–"
   function addItem(i = {}) {
     const div = document.createElement('div');
+    const menos = ehDesconto(i);
+    if (menos) { const x = Math.abs(Number(i.valor)); i = { nome: i.nome || 'Desconto', qtd: 1, unitario: x, valor: x, auto: i.auto, nota: i.nota }; }
     const comUn = !!(i.unidade && i.unidade !== 'un');
-    div.className = 'item-linha' + (comUn ? ' com-un' : '') + (i.auto ? ' auto' : '');
+    div.className = 'item-linha' + (comUn ? ' com-un' : '') + (i.auto ? ' auto' : '') + (SEM_TECLA_MENOS ? ' com-menos' : '');
+    const tirado = !menos && Number(i.desconto) > 0 ? Number(i.desconto) : 0;
+    if (tirado) div.dataset.desconto = String(tirado);
     if (i.unidade) div.dataset.unidade = i.unidade; // V10: kg, un… (vem da nota)
     if (i.auto) div.dataset.auto = '1'; // v18: incluído pelo app (taxa do garçom)
     if (i.nota) div.dataset.nota = String(i.nota); // v19: de qual nota é o item
-    const qtd = `<input class="i-qtd" inputmode="decimal" data-num="3" placeholder="Qtd" aria-label="Quantidade" value="${esc(qtdParaCampo(i.qtd))}">`;
+    const qtd = `<input class="i-qtd" inputmode="decimal" data-num="3" data-sinal="1" placeholder="Qtd" aria-label="Quantidade" value="${esc(qtdParaCampo(i.qtd))}">`;
     div.innerHTML = `<input class="i-nome" placeholder="Item" autocapitalize="sentences" value="${esc(i.nome || '')}">` +
-      '<button type="button" aria-label="Remover item">✕</button>' +
+      (SEM_TECLA_MENOS ? '<button type="button" class="i-menos" aria-label="Desconto (liga e desliga)">–</button>' : '') +
+      '<button type="button" class="i-tirar" aria-label="Remover item">✕</button>' +
       // v18: a unidade (L, kg) fica dentro da caixa da quantidade (antes ela empurrava as outras caixas)
       '<div class="item-calc">' + (comUn ? `<div class="qtd-un">${qtd}<span class="i-un">${esc(i.unidade)}</span></div>` : qtd) +
-      `<span>×</span><input class="i-unit" inputmode="decimal" data-num="3" placeholder="${i.unidade && i.unidade !== 'un' ? 'Preço do ' + esc(i.unidade) : 'Preço un.'}" aria-label="Preço de cada" value="${esc(unitParaCampo(i.unitario))}">` +
-      `<span>=</span><input class="i-valor" inputmode="decimal" data-num="2" placeholder="Valor" aria-label="Valor do item" value="${i.valor != null ? esc(valorParaCampo(i.valor)) : ''}"></div>` +
+      `<span>×</span><input class="i-unit" inputmode="decimal" data-num="3" data-sinal="1" placeholder="${i.unidade && i.unidade !== 'un' ? 'Preço do ' + esc(i.unidade) : 'Preço un.'}" aria-label="Preço de cada" value="${esc(unitParaCampo(i.unitario))}">` +
+      `<span>=</span><input class="i-valor" inputmode="decimal" data-num="2" data-sinal="1" placeholder="Valor" aria-label="Valor do item" value="${i.valor != null ? esc(valorParaCampo(i.valor)) : ''}"></div>` +
+      (tirado ? `<div class="i-desc">🏷️ Já com o desconto de ${brl(tirado)}${i.valor != null ? ` (sem o desconto: ${brl(Number(i.valor) + tirado)})` : ''}</div>` : '') +
       (i.auto ? '<div class="i-auto">🤖 incluído pelo app</div>' : '');
     const q = div.querySelector('.i-qtd');
     const u = div.querySelector('.i-unit');
     const v = div.querySelector('.i-valor');
-    const calcular = () => {
+    const nome = div.querySelector('.i-nome');
+    const ligado = () => div.classList.contains('desc');
+    const calcular = (e) => {
+      if (ligado()) { // desconto: sempre 1; o preço e o valor são o mesmo número
+        const de = e && e.target === v ? v : u;
+        const n = lerValor(de.value);
+        (de === u ? v : u).value = n != null ? valorParaCampo(n) : '';
+        return;
+      }
+      if (e && e.target === v) return;
       const nq = lerQtd(q.value);
       const nu = lerUnit(u.value);
       if (nq != null && nu != null) v.value = valorParaCampo(Math.round(nq * nu * 100) / 100);
     };
-    q.addEventListener('input', calcular);
-    u.addEventListener('input', calcular);
-    div.querySelector('button').onclick = () => { div.remove(); Form.alterado = true; Form.itensMexidos = true; atualizarSoma(); };
+    const marcar = (liga) => {
+      div.classList.toggle('desc', liga);
+      q.readOnly = liga;
+      if (liga) q.tabIndex = -1; else q.removeAttribute('tabindex');
+      u.dataset.num = liga ? '2' : '3';
+    };
+    let antes = null; // como a linha estava antes do "–" (para desfazer sem perder nada)
+    const trocar = (liga) => {
+      if (liga === ligado()) return;
+      Form.alterado = true;
+      Form.itensMexidos = true;
+      if (liga) {
+        antes = { q: q.value, u: u.value, v: v.value, nome: nome.value };
+        const de = document.activeElement === v || !u.value.trim() ? v : u; // vale o campo em que o "–" foi teclado
+        const n = lerValor(de.value);
+        const noQtd = document.activeElement === q;
+        marcar(true);
+        q.value = '1';
+        [u, v].forEach((x) => { if (x !== document.activeElement) x.value = n != null ? valorParaCampo(n) : ''; });
+        if (!nome.value.trim()) { nome.value = 'Desconto'; antes.nomeAuto = true; } // o nome pode ser outro: é só escrever
+        antes.depois = lerValor(v.value);
+        if (noQtd) u.focus();
+      } else {
+        marcar(false);
+        if (antes && antes.depois === lerValor(v.value)) { q.value = antes.q; u.value = antes.u; v.value = antes.v; } // não mudou o número: volta como estava
+        else { q.value = '1'; u.value = v.value; }
+        if (nome.value.trim() === 'Desconto' && (!antes || antes.nomeAuto)) nome.value = '';
+        antes = null;
+      }
+      atualizarSoma();
+    };
+    if (menos) marcar(true);
+    [q, u, v].forEach(x => x.addEventListener('sinal', (e) => trocar(e.detail && e.detail.colado ? true : !ligado())));
+    const bMenos = div.querySelector('.i-menos');
+    if (bMenos) bMenos.onclick = () => { trocar(!ligado()); (lerValor(v.value) == null ? v : nome).focus(); };
+    [q, u, v].forEach(x => x.addEventListener('input', (e) => {
+      calcular(e);
+      if (div.dataset.desconto) { delete div.dataset.desconto; const t = div.querySelector('.i-desc'); if (t) t.remove(); } // a pessoa mudou o preço: a etiqueta não vale mais
+    }));
+    div.querySelector('.i-tirar').onclick = () => { div.remove(); Form.alterado = true; Form.itensMexidos = true; atualizarSoma(); };
     div.querySelectorAll('input').forEach(x => x.addEventListener('input', atualizarSoma));
     $('f-itens').appendChild(div);
   }
@@ -2588,8 +2872,18 @@
       const qtd = lerQtd(d.querySelector('.i-qtd').value);
       const unitario = lerUnit(d.querySelector('.i-unit').value);
       let valor = lerValor(d.querySelector('.i-valor').value);
+      if (d.classList.contains('desc')) { // v27: desconto: 1 item com o valor negativo
+        const n = valor != null ? valor : unitario;
+        const nome = d.querySelector('.i-nome').value.trim();
+        if (!n) return { nome: nome === 'Desconto' ? '' : nome, qtd: null, unitario: null, valor: null }; // sem o número, não é nada
+        const item = { nome: nome || 'Desconto', qtd: 1, unitario: -n, valor: -n };
+        if (d.dataset.auto) item.auto = true;
+        if (d.dataset.nota) item.nota = Number(d.dataset.nota);
+        return item;
+      }
       if (valor == null && qtd != null && unitario != null) valor = Math.round(qtd * unitario * 100) / 100;
       const item = { nome: d.querySelector('.i-nome').value.trim(), qtd, unitario, valor };
+      if (Number(d.dataset.desconto) > 0) item.desconto = Number(d.dataset.desconto); // v27: já descontado no preço
       if (d.dataset.unidade) item.unidade = d.dataset.unidade;
       if (d.dataset.auto) item.auto = true; // v18
       if (d.dataset.nota) item.nota = Number(d.dataset.nota); // v19
@@ -2809,34 +3103,72 @@
     if (await adicionarFotos(e.target, Form.fotosNovas)) { Form.alterado = true; renderFotosForm(); }
   };
 
-  async function salvarForm() {
-    const l = Form.l;
+  // ------------------------------------------------------------------
+  //  v27: enquanto o formulário está aberto, o lançamento pode mudar por outro caminho (a IA acabou de ler a nota, outro
+  //  celular, o organizador). Ao salvar, o app parte do que está guardado AGORA e põe por cima só o que a pessoa mudou aqui.
+  //  Form.mostrado = o que os campos mostravam quando o formulário abriu.
+  // ------------------------------------------------------------------
+  function lerCamposForm() {
     const itens = lerItensForm();
     let valor = lerValor($('f-valor').value);
-    if (valor == null && itens.some(i => i.valor != null)) {
-      valor = Math.round(itens.reduce((s, i) => s + (i.valor || 0), 0) * 100) / 100;
+    if (valor == null && itens.some(i => i.valor != null)) valor = Math.round(itens.reduce((s, i) => s + (i.valor || 0), 0) * 100) / 100;
+    const meio = $('f-meio').value;
+    return {
+      dataHora: deInputLocal($('f-data').value), descricao: $('f-desc').value.trim(), itens, valorTotal: valor, categoria: $('f-cat').value,
+      meioPagamento: meio, banco: ehDinheiro(meio) ? '' : $('f-banco').value.trim(), titular: $('f-titular').value.trim(), estabelecimento: $('f-estab').value.trim()
+    };
+  }
+  const igualCampo = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+  /** O lançamento guardado agora + o que a pessoa mudou neste formulário. null = foi excluído enquanto isso. */
+  async function juntarForm() {
+    const campos = lerCamposForm();
+    if (Form.modo === 'novo') return Object.assign(Form.l, campos);
+    const salvo = await Banco.obter('lancamentos', Form.l.id);
+    if (!salvo || salvo.excluirPendente) return null;
+    const l = JSON.parse(JSON.stringify(salvo));
+    Object.keys(campos).forEach((k) => { if (!Form.mostrado || !igualCampo(campos[k], Form.mostrado[k])) l[k] = campos[k]; });
+    if (Form.l.estabAprendido === false) l.estabAprendido = false;
+    Form.l = l;
+    return l;
+  }
+
+  /** O lançamento foi excluído enquanto a pessoa mexia nele: o que está na tela não se perde (se ela quiser, vira um novo). */
+  const PERGUNTA_EXCLUIDO = (oque) => escolher(`${oque} foi excluído em outro celular enquanto você mexia nele.`, [
+    { texto: 'Guardar como novo', valor: 'novo', classe: 'primario' }, { texto: 'Não guardar', valor: 'nao' }], { importante: true });
+  function virarNovo() {
+    const l = Object.assign({}, Form.l, { id: novoId(), criadoEm: Date.now(), versaoBase: 0, status: 'confirmado' });
+    ['srv', 'tentouEnviar', 'qtdFotos', 'temAudio', 'participante', 'notas', 'recusa', 'recuperar', 'salvoEm', 'fotosNota', 'qrNota', 'observacaoIA'].forEach(k => { delete l[k]; });
+    Form.l = l;
+    Form.modo = 'novo';
+    Form.mostrado = null;
+    Form.removerIds = [];
+    Rascunho.apagar();
+    Rascunho.comecar(rascunhoForm());
+    Rascunho.guardarAgora();
+  }
+
+  async function salvarForm() {
+    const mudouItens = !Form.mostrado || !igualCampo(lerItensForm(), Form.mostrado.itens);
+    let l = await juntarForm();
+    if (!l) { // (outro celular da conta ou o organizador excluiu enquanto o formulário estava aberto)
+      const r = await PERGUNTA_EXCLUIDO('Este lançamento');
+      if (!r) return; // continua no formulário
+      if (r === 'nao') { Rascunho.apagar(); concluirEVoltar(); return; }
+      virarNovo();
+      l = await juntarForm();
     }
-    const categoria = $('f-cat').value;
+    const itens = l.itens || [];
+    const valor = l.valorTotal;
+    const categoria = l.categoria;
     const aguardandoIA = l.status === 'aguardando_ia';
     const completo = valor != null && valor > 0 && !!categoria;
     if (!aguardandoIA && !completo) {
-      toast(valor == null || valor <= 0 ? 'Informe o valor.' : 'Escolha a categoria.');
+      const descontao = valor != null && valor <= 0 && itens.some(ehDesconto);
+      toast(descontao ? 'O desconto está maior que os itens: confira os valores.' : valor == null || valor <= 0 ? 'Informe o valor.' : 'Escolha a categoria.', descontao ? 4000 : undefined);
       return;
     }
-    let descricao = $('f-desc').value.trim();
-    if (!descricao && itens.length) descricao = itens.map(i => i.nome).filter(Boolean).join(', ');
-    Object.assign(l, {
-      dataHora: deInputLocal($('f-data').value),
-      descricao,
-      itens,
-      valorTotal: valor,
-      categoria,
-      meioPagamento: $('f-meio').value,
-      banco: ehDinheiro($('f-meio').value) ? '' : $('f-banco').value.trim(),
-      titular: $('f-titular').value.trim(),
-      estabelecimento: $('f-estab').value.trim(),
-      ajusteAuto: ajusteParaSalvar(itens) // v18
-    });
+    if (!l.descricao && itens.length) l.descricao = (itens.some(i => i.nome && !ehDesconto(i)) ? itens.filter(i => !ehDesconto(i)) : itens).map(i => i.nome).filter(Boolean).join(', ');
+    if (mudouItens || Form.modo === 'novo') l.ajusteAuto = ajusteParaSalvar(itens); // v18
     // v23: a pessoa trocou o que o app aprendeu: sai o ✨ (e a próxima nota já conta o nome novo)
     if (l.estabAprendido && l.estabelecimento !== String(Form.estab0 || '').trim()) l.estabAprendido = false;
     if (l.catAprendida && l.categoria !== Form.cat0) l.catAprendida = false;
@@ -2859,13 +3191,18 @@
     }
     if (Form.modo === 'revisar' || (aguardandoIA && completo)) l.status = 'confirmado';
     // v21: a localização escolhida no campo "Localização" (ou reconhecida pelo GPS) vale: o ponto e o endereço dela
-    const gLocal = l.estabelecimento ? await lugarDoForm() : null;
+    const gLocal = l.estabelecimento || Form.localEscolhido ? await lugarDoForm() : null;
+    const procurou = Form.busca; // v27: a pessoa digitou o Estabelecimento (e o app podia procurar)
     // v24: loja online (a escolhida, ou uma conhecida como o Mercado Livre): sem endereço e sem ponto no mapa
     const online = gLocal ? !!gLocal.online : !!(l.estabelecimento && Lugares.conhecidaOnline(l.estabelecimento) && l.online !== false);
     if (online) Object.assign(l, { online: true, lat: null, lng: null, precisao: null, endereco: '', enderecoDe: '', enderecoMapa: '' });
     else if (l.online === true) l.online = false;
     if (Form.modo === 'novo' && Form.gps && !online) Object.assign(l, Form.gps);
-    const usarLocal = !online && gLocal && Lugares.temPonto(gLocal) && (Form.localEscolhido || Form.modo === 'novo' || !Lugares.temPonto(l));
+    const usarLocal = !online && gLocal && Lugares.temPonto(gLocal) && (Form.localEscolhido || Form.modo === 'novo' || !Lugares.temPonto(l) || !!procurou);
+    // v27: a localização achada na internet pelo nome do Estabelecimento (ou que ainda está sendo procurada: completa depois)
+    const achado = !online && !usarLocal && !Form.ambiguo && procurou && Form.achado ? Form.achado : null;
+    const procurando = !online && !usarLocal && !Form.ambiguo && procurou && procurou.estado === 'procurando' && navigator.onLine ? procurarLocal() : null;
+    if (achado) await usarAchado(l, achado);
     if (usarLocal) {
       Object.assign(l, { lat: gLocal.lat, lng: gLocal.lng, precisao: null });
       let end = gLocal.endereco || '';
@@ -2876,7 +3213,7 @@
       if (end) Object.assign(l, { endereco: end, enderecoDe: 'mapa', enderecoMapa: end });
     }
     // V12: o lugar pelo nome (o app aprende: um lugar só com esse nome usa o ponto dele; mais de um, pergunta qual)
-    if (!online && !usarLocal && l.estabelecimento && (Form.modo === 'novo' || l.lat == null) && l.origem !== 'foto' && l.origem !== 'arquivo') {
+    if (!online && !usarLocal && !achado && l.estabelecimento && (Form.modo === 'novo' || l.lat == null) && l.origem !== 'foto' && l.origem !== 'arquivo') {
       const p = await Lugares.pontoPeloNome(l.estabelecimento, Lugares.catDeLanc(l), l.lat != null ? { lat: l.lat, lng: l.lng } : null);
       if (p === false) return; // voltou na pergunta: continua no formulário
       if (p) {
@@ -2887,6 +3224,7 @@
     }
     if (/^(IA|SEFAZ|XML)$/.test(l.alteradoPor || '')) l.alteradoPor = ''; // V11: a pessoa conferiu: sai o "✨ IA"
     l.alteradoEm = Date.now();
+    l.salvoEm = l.alteradoEm; // v27: foi este formulário que salvou (o rascunho dele pode sair)
     l.sync = 'pendente';
 
     const botao = $('form-salvar');
@@ -2895,9 +3233,12 @@
       // pega o estado mais recente salvo no aparelho (a sincronização pode ter atualizado algo)
       const salvo = await Banco.obter('lancamentos', l.id);
       if (salvo) {
-        ['versaoBase', 'tentouEnviar', 'endereco', 'participante', 'transcricao', 'observacaoIA', 'qtdFotos', 'temAudio', 'fonteDados', 'chaveNota', 'enderecoDe', 'srv', 'notas'].forEach(k => {
-          if (salvo[k] !== undefined) l[k] = salvo[k];
-        });
+        // (o endereço que a pessoa acabou de escolher no campo "Localização" vale mais que o guardado)
+        ['versaoBase', 'tentouEnviar', 'participante', 'transcricao', 'observacaoIA', 'qtdFotos', 'temAudio', 'fonteDados', 'chaveNota', 'srv', 'notas', 'recusa', 'recuperar']
+          .concat(usarLocal || online || achado || l.enderecoDe === 'mapa' ? [] : ['endereco', 'enderecoDe']).forEach(k => {
+            if (salvo[k] !== undefined) l[k] = salvo[k];
+          });
+        delete l.recusa; // v27: foi mudado: o servidor confere de novo logo
       }
       // v17: o lançamento e as fotos vão juntos, numa gravação só (ou tudo, ou nada), gravada de verdade no celular
       const ops = [['lancamentos', l]];
@@ -2920,6 +3261,7 @@
     }
     Rascunho.apagar(); // v17
     toastSalvo(Form.modo === 'revisar' ? 'Lançamento confirmado' : 'Lançamento salvo');
+    if (procurando) completarLocalDepois(l.id, l.salvoEm, procurou.nome, procurando); // v27
     concluirEVoltar();
     agendarSync(800);
   }
@@ -3284,10 +3626,6 @@
       $('dlg-ok').onclick = () => { fecharDialogo(); ok(); };
     });
   }
-  function tamanhoTexto(b) {
-    if (!b) return '';
-    return b < 1024 * 1024 ? Math.max(1, Math.round(b / 1024)) + ' KB' : (b / 1024 / 1024).toFixed(1).replace('.', ',') + ' MB';
-  }
   /** Quantas páginas tem o PDF (o número do "/Count" da árvore de páginas; sem achar, não mostra). */
   async function paginasPdf(blob) {
     try {
@@ -3471,7 +3809,9 @@
           nFotos ? plural(nFotos, '1 foto', '# fotos') : ''].filter(Boolean).join(' · ');
         return {
           tipo: 'lanc', titulo: Form.modo === 'novo' ? 'Lançamento não salvo' : 'Alteração não salva', icone: '🧾', detalhe, alvo: { loja: 'lancamentos', id: l.id },
-          dados: { modo: Form.modo, l, removerIds: Form.removerIds.slice(), gps: Form.gps || null, lugarId: Form.lugarId || null, localEscolhido: !!Form.localEscolhido, totalAuto: !!Form.totalAuto },
+          dados: { modo: Form.modo, l, removerIds: Form.removerIds.slice(), gps: Form.gps || null, lugarId: Form.lugarId || null, localEscolhido: !!Form.localEscolhido, totalAuto: !!Form.totalAuto,
+            mostrado: Form.mostrado || null, // v27: para juntar só o que a pessoa mudou
+            lugarManual: Form.lugarManual || '', achado: Form.achado || null, busca: Form.busca ? { nome: Form.busca.nome, estado: Form.busca.estado } : null },
           arquivos: Form.fotosNovas.map(f => ({ id: f.id, tipo: 'foto', blob: f.blob, qr: f.qr || '' }))
         };
       }
@@ -3519,13 +3859,19 @@
     await preencherForm();
     Form.lugarId = d.lugarId || null;
     Form.localEscolhido = !!d.localEscolhido; // v21
+    Form.lugarManual = d.lugarManual || (d.localEscolhido ? d.lugarId || '' : ''); // v27
+    Form.achado = d.achado || null;
+    Form.busca = d.busca && d.busca.nome ? { nome: d.busca.nome, estado: d.busca.estado } : null;
     Form.jaDetectou = true;
     Form.totalAuto = !!d.totalAuto;
     atualizarSoma(false);
+    Form.mostrado = d.mostrado || null; // v27 (rascunho de antes: vale tudo o que está nele, como era)
     Form.alterado = true;
     mostrarTela('form');
     Rascunho.comecar(rascunhoForm());
     Rascunho.faixaRecuperado($('tela-form').querySelector('.conteudo'));
+    renderLocalForm(); // v27: com a localização escolhida ou achada
+    if (Form.busca && Form.busca.estado === 'procurando') procurarLocal();
   }
   async function restaurarVoz(r) {
     const d = r.dados || {};
@@ -3806,20 +4152,22 @@
   $('cfg-email').onclick = async () => { await dialogoEmail(await Perfil.obter()); };
   $('cfg-senha').onclick = () => dialogoCampos({
     titulo: 'Trocar senha',
-    texto: 'Os outros celulares em que você já entrou continuam conectados.',
     campos: [
-      { id: 'dlg-s1', rotulo: 'Senha nova', tipo: 'password', autocomplete: 'new-password', placeholder: 'Mínimo 4 dígitos ou letras' },
+      { id: 'dlg-s1', rotulo: 'Senha nova', tipo: 'password', autocomplete: 'new-password', placeholder: 'Mínimo 6 letras ou números' },
       { id: 'dlg-s2', rotulo: 'Repita a senha nova', tipo: 'password', autocomplete: 'new-password' }
     ],
     mostrarSenha: true,
+    // v27: celular perdido ou vendido: ele deixa de abrir a conta
+    marcar: { id: 'dlg-desconectar', titulo: 'Desconectar os outros celulares', texto: 'Eles vão pedir a senha nova para entrar de novo. Use se você perdeu ou vendeu um celular.', marcado: true },
     sim: 'Trocar senha',
     aoConfirmar: async (v) => {
-      if (v['dlg-s1'].length < 4) return 'A senha precisa ter pelo menos 4 caracteres.';
+      if (v['dlg-s1'].length < 6) return 'A senha precisa ter pelo menos 6 letras ou números.';
       if (v['dlg-s1'] !== v['dlg-s2']) return 'As duas senhas não estão iguais.';
       if (!navigator.onLine) return 'Sem internet. Conecte o celular e tente de novo.';
       try {
-        await Api.chamar('trocarSenha', { senhaNova: v['dlg-s1'] }, { tempoMs: 20000 });
-        toast('Senha trocada. Use a senha nova para entrar em outros celulares.', 4500);
+        const r = await Api.chamar('trocarSenha', { senhaNova: v['dlg-s1'], desconectarOutros: v['dlg-desconectar'] === true }, { tempoMs: 30000 });
+        const n = r.desconectados || 0;
+        toast('Senha trocada.' + (n ? ' ' + plural(n, '1 outro celular foi desconectado.', '# outros celulares foram desconectados.') : ' Use a senha nova para entrar em outros celulares.'), 4500);
         return '';
       } catch (e) {
         return mensagemErroGeral(e);
@@ -3862,6 +4210,7 @@
   // "Limpar dados": apaga do celular as fotos e os áudios que já estão no servidor (os gastos ficam);
   // os que ainda não foram enviados ficam até serem enviados e depois saem sozinhos
   function tamanhoTexto(bytes) {
+    if (!(bytes > 0)) return ''; // v27: tamanho que não se sabe não aparece (mostrava "1 KB")
     // v26: MB como o celular mostra (1 MB = 1.000.000 bytes)
     if (bytes >= 1e6) return (bytes / 1e6).toFixed(1).replace('.', ',') + ' MB';
     return Math.max(1, Math.round(bytes / 1000)) + ' KB';
@@ -3889,7 +4238,7 @@
   }
   function mb(bytes) {
     if (!bytes) return '0 MB';
-    return bytes < 1e6 ? tamanhoTexto(bytes) : (bytes / 1e6).toFixed(1).replace('.', ',') + ' MB';
+    return bytes < 1e6 ? (tamanhoTexto(bytes) || '0 KB') : (bytes / 1e6).toFixed(1).replace('.', ',') + ' MB';
   }
   async function renderEspaco() {
     const el = $('cfg-espaco');
@@ -3999,7 +4348,7 @@
   // v17: antes de sair da conta, remover o app ou trocar de navegador, o que falta vai para o servidor
   // (no Wi-Fi ou nos dados móveis; só nestes casos). Sem internet nenhuma, nada é apagado.
   async function enviarAntes(textoEspera) {
-    if (!(await Sync.pendentes({ semLeitura: true }))) return 'ok';
+    if (!(await Sync.pendentes({ semLeitura: true, tudo: true }))) return 'ok'; // v27: conta também localizações, contas fixas e Radar
     if (Sync.conexao() === 'offline') return 'offline';
     toast(textoEspera || 'Um instante…', 120000);
     try { return await Sync.enviarTudoAgora(); } finally { $('toast').classList.add('oculto'); }
@@ -4011,7 +4360,7 @@
     await Sync.esperarParar();
     const p = await Perfil.obter();
     // o servidor não aceitou algo agora: fica guardado neste celular e volta quando esta conta entrar de novo aqui
-    if (r === 'falhou') await Sync.guardarDaConta(p.contaId);
+    if (r === 'falhou' || await Sync.pendentes({ semLeitura: true, tudo: true })) await Sync.guardarDaConta(p.contaId);
     try { await Api.chamar('sair', {}, { tempoMs: 8000 }); } catch (e) { /* sem internet: a sessão só deixa de ser usada */ }
     await limparDadosLocais();
     await Perfil.salvar({ aparelhoId: p.aparelhoId, codigo: p.codigo, criadoEm: p.criadoEm, saiuEm: Date.now() });
@@ -4032,11 +4381,13 @@
     toast('Removendo…', 20000);
     try { await Api.chamar('sair', {}, { tempoMs: 8000 }); } catch (e) { /* sem internet: a sessão só deixa de ser usada */ }
     try { await Banco.apagarTudo(); } catch (e) { /* segue */ }
-    try { if (window.caches) for (const k of await caches.keys()) await caches.delete(k); } catch (e) { /* segue */ }
+    // v27: só o que é deste app (antes, apagava também a senha, os avisos e o app do Administrador deste celular)
+    try { if (window.caches) for (const k of await caches.keys()) if (/^gastos-v|^video-intro$/.test(k)) await caches.delete(k); } catch (e) { /* segue */ }
     try {
-      if (navigator.serviceWorker) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+      const meu = new URL('./', location.href).href;
+      if (navigator.serviceWorker) for (const r of await navigator.serviceWorker.getRegistrations()) if (r.scope === meu) await r.unregister();
     } catch (e) { /* segue */ }
-    try { localStorage.clear(); sessionStorage.clear(); } catch (e) { /* segue */ }
+    try { Object.keys(localStorage).forEach((k) => { if (!/^adm/.test(k)) localStorage.removeItem(k); }); sessionStorage.clear(); } catch (e) { /* segue */ }
     $('toast').classList.add('oculto');
     $('dialogo').innerHTML = '';
     dialogoAberto = null;
@@ -4053,7 +4404,12 @@
     // v17: o que falta vai antes para o servidor (no Wi-Fi ou nos dados móveis); sem isso, nada é apagado
     const r = await enviarAntes('Removendo…');
     if (r === 'offline') { await avisar('Para remover o app agora, ligue o Wi-Fi ou os dados móveis.'); return; }
-    if (r === 'falhou') { await avisar('Não foi possível falar com o servidor agora. Tente de novo daqui a pouco: nada foi apagado.'); return; }
+    if (r === 'falhou') { // v27: com algo que o servidor não aceita, a mensagem diz o que é
+      const rec = await Sync.recusados();
+      await avisar(rec.length ? `O servidor não aceitou ${rec.length === 1 ? 'um item' : rec.length + ' itens'} (veja no cartão laranja da tela inicial): corrija ou exclua antes, para não perder. Nada foi apagado.`
+        : 'Não foi possível falar com o servidor agora. Tente de novo daqui a pouco: nada foi apagado.');
+      return;
+    }
     await esperarSync();
     await removerApp();
   };
@@ -4217,7 +4573,7 @@
     });
     window.addEventListener('load', async () => {
       try {
-        const reg = await navigator.serviceWorker.register('sw.js');
+        const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }); // v27: a versão nova vem inteira da internet (sem pedaço velho guardado pelo navegador)
         const avisarNovaVersao = (w) => { swEsperando = w; if (naPrincipal()) renderInicio(); };
         if (reg.waiting && navigator.serviceWorker.controller) avisarNovaVersao(reg.waiting);
         reg.addEventListener('updatefound', () => {
@@ -4254,7 +4610,7 @@
   const Ver = { dados: null, editar: null };
   /** "0,194 kg × R$ 35,99 o kg", "2 un × R$ 3,00" ou "" (sem quantidade). */
   function textoQtdItem(i) {
-    if (i.qtd == null) return '';
+    if (i.qtd == null || ehDesconto(i)) return '';
     const un = i.unidade || (Number.isInteger(i.qtd) ? 'un' : '');
     const q = String(i.qtd).replace('.', ',');
     if (i.unitario == null) return un ? `${q} ${un}` : q;
@@ -4376,7 +4732,9 @@
             const n = notas.find(x => x.n === i.nota) || {};
             sep = `<div class="nota-sep"><span>🧾 Nota ${i.nota}${n.estabelecimento ? ' · ' + esc(n.estabelecimento) : ''}</span>${n.valor != null ? `<b>${brl(n.valor)}</b>` : ''}</div>`;
           }
-          return sep + `<div class="ver-item"><div>${esc(i.nome || 'Item')}${q ? `<small>${esc(q)}</small>` : ''}${i.auto ? '<small class="auto18">🤖 incluído pelo app</small>' : ''}</div><b>${i.valor != null ? brl(i.valor) : '—'}</b></div>`;
+          if (ehDesconto(i)) return sep + `<div class="ver-item desc"><div>${esc(i.nome || 'Desconto')}</div><b>${brlDesconto(i.valor)}</b></div>`; // v27
+          return sep + `<div class="ver-item"><div>${esc(i.nome || 'Item')}${q ? `<small>${esc(q)}</small>` : ''}${Number(i.desconto) > 0 ? `<small class="com-desc">🏷️ já com o desconto de ${brl(i.desconto)}</small>` : ''}` +
+            `${i.auto ? '<small class="auto18">🤖 incluído pelo app</small>' : ''}</div><b>${i.valor != null ? brl(i.valor) : '—'}</b></div>`;
         }).join('') +
         (itens.length > 1 ? `<div class="ver-item total"><div><b>Total</b></div><b>${brl(l.valorTotal != null ? l.valorTotal : Math.round(soma * 100) / 100)}</b></div>` : '') + '</div>';
     }
@@ -4437,13 +4795,52 @@
     const id = Form.l.id;
     const agora = await Banco.obter('lancamentos', id);
     if (!agora || agora.status === 'aguardando_ia' || telaAtual !== 'form' || !Form.l || Form.l.id !== id) return;
-    if (Form.alterado || (Form.fotosNovas || []).length) { toast('A nota foi lida. Salve o que mudou para ver o resultado da leitura.', 5000); Form.l.status = agora.status; return; }
+    if (Form.alterado || (Form.fotosNovas || []).length) { // v27: a pessoa já mexeu: nada muda sozinho na tela; ao salvar, junta
+      if (Form.leituraChegou) return;
+      Form.leituraChegou = true;
+      $('form-ia').innerHTML = ('<div class="caixa-ia leitura-chegou">✅ <b>A leitura chegou.</b> O que você já mudou continua valendo; o resto vem dela.' +
+        '<div class="linha-botoes"><button class="botao pequeno" type="button" id="f-juntar">Mostrar aqui</button></div></div>');
+      $('f-juntar').onclick = () => mostrarLeituraNoForm();
+      return;
+    }
     Rascunho.apagar(); // a pessoa não mexeu: não fica rascunho
-    if (agora.status === 'confirmado') { await abrirVer({ tipo: 'lanc', id }, false); toast('A nota foi lida.', 3000); return; } // como quando abre de novo
+    if (agora.status === 'confirmado') { // como quando abre de novo
+      await abrirVer({ tipo: 'lanc', id }, false);
+      quandoHistoricoPronto(() => { try { if (telaAtual === 'ver' && history.state && history.state.tela === 'form') history.replaceState(estadoTela(), ''); } catch (e) { /* segue */ } });
+      toast('A nota foi lida.', 3000);
+      return;
+    }
     const y = window.scrollY;
     await editarLancamento(id, false);
     if (telaAtual === 'form') window.scrollTo(0, y);
     toast('A nota foi lida: confira.', 3000);
+  }
+  /** v27: "Mostrar aqui": o formulário passa a mostrar a leitura, com o que a pessoa já tinha mudado por cima. */
+  async function mostrarLeituraNoForm() {
+    const fotosNovas = Form.fotosNovas;
+    const removerIds = Form.removerIds;
+    const totalPessoa = Form.totalDe === 'pessoa' && !Form.totalAuto;
+    const local = { localEscolhido: Form.localEscolhido, lugarManual: Form.lugarManual, lugarId: Form.lugarId, busca: Form.busca, achado: Form.achado };
+    const junto = await juntarForm();
+    if (!junto) return;
+    const salvo = await Banco.obter('lancamentos', junto.id);
+    const y = window.scrollY;
+    Form.modo = (salvo.status === 'revisar' || salvo.status === 'erro_ia') ? 'revisar' : 'editar';
+    // 1º, o que os campos mostrariam só com a leitura (para saber depois o que é da pessoa); 2º, com as mudanças dela
+    Form.l = JSON.parse(JSON.stringify(salvo));
+    await preencherForm();
+    const mostrado = Form.mostrado;
+    Form.l = junto;
+    Form.fotosNovas = fotosNovas;
+    Form.removerIds = removerIds;
+    await preencherForm();
+    if (totalPessoa) { Form.totalAuto = false; Form.totalDe = 'pessoa'; atualizarSoma(false); }
+    Object.assign(Form, local);
+    renderLocalForm();
+    Form.mostrado = mostrado;
+    Form.alterado = true;
+    window.scrollTo(0, y);
+    Rascunho.mudou();
   }
   async function abrirVer(dados, empilhar = true) {
     let r = null;
@@ -4688,7 +5085,8 @@
     erroAoGravar, avisar, quando, enviarAntes, // v17
     tipoDoArquivo, reduzirFoto, htmlArquivo, avisoArquivoProibido, abrirArquivoGuardado, abrirListaRevisar, depoisDeRevisar, abrirLancamento, __addItem: addItem, // v18 (os dois últimos: testes)
     // v17: o lugar do aviso "Recuperado do jeito que estava" (rascunho.js)
-    estaInstalado: () => estaInstalado()
+    estaInstalado: () => estaInstalado(),
+    excluirLancamentoId, descricaoLanc // v27 (o Histórico)
   };
 
   // V9: com uma janela aberta (diálogo, menu, foto, câmera ou recorte), a tela de trás não rola

@@ -458,6 +458,8 @@ const Veiculos = (() => {
     }
     VF.id = id;
     VF.alterado = false;
+    VF.aberto = v ? { montadora: v.montadora || '', modelo: v.modelo || '', ano: v.ano || null, placa: v.placa || '', cor: v.cor || '', observacao: v.observacao || '',
+      tanque: v.tanque || null, tipo: v.tipo === 'moto' ? 'moto' : 'carro' } : null; // v27
     $('vf-titulo').textContent = v ? 'Editar veículo' : 'Novo veículo';
     $('vf-montadora').value = v ? v.montadora || '' : '';
     $('vf-modelo').value = v ? v.modelo || '' : '';
@@ -515,7 +517,10 @@ const Veiculos = (() => {
     let v = VF.id ? await Banco.obter('veiculos', VF.id) : null;
     if (VF.id && (!v || v.excluirPendente)) { toast('Este veículo não existe mais.'); VF.alterado = false; App().voltar(); return; }
     if (!v) v = { id: VF.rascId || novoId(), criadoEm: agora, versaoBase: 0 }; // v17: o id é o do rascunho
-    Object.assign(v, { montadora, modelo, ano, placa, cor, observacao, tanque: tanque || null, tipo: VF.tipo === 'moto' ? 'moto' : 'carro', alteradoEm: agora, sync: 'pendente' });
+    const campos = { montadora, modelo, ano, placa, cor, observacao, tanque: tanque || null, tipo: VF.tipo === 'moto' ? 'moto' : 'carro' };
+    if (VF.id) juntarComSalvo(campos, VF.aberto, v, Object.keys(campos)); // v27: só o que mudou aqui entra por cima do que está guardado agora
+    Object.assign(v, campos, { alteradoEm: agora, salvoEm: agora, sync: 'pendente' });
+    delete v.recusa;
     const botao = $('vf-salvar');
     botao.disabled = true;
     try {
@@ -1429,10 +1434,11 @@ const Veiculos = (() => {
       r.lerVoz = arquivos.some(a => a.tipo === 'audio');
       r.lerNota = r.tipo === 'abastecimento' && (arquivos.some(a => a.tipo === 'foto') || !!r.qrNota);
     }
+    const aberto = modo === 'novo' ? null : JSON.parse(JSON.stringify(r)); // v27: como estava guardado quando a tela abriu
     if (VR && VR.relogio) clearInterval(VR.relogio);
     if (Gravador.gravando()) Gravador.cancelar();
     VR = {
-      modo, r, veiculo: v, token: novoId(),
+      modo, r, veiculo: v, token: novoId(), aberto,
       outros: (await gastosDo(v.id)).filter(x => x.id !== r.id),
       arquivos,
       fotosNovas: [], removerIds: [], audiosNovos: [], alterado: false, notaOficina: [], // v18: a nota da oficina
@@ -1507,7 +1513,7 @@ const Veiculos = (() => {
             tela: VR.modo === 'novo' ? { veiculoId: r.veiculoId, tipo: r.tipo } : { registroId: r.id },
             modo: VR.modo, r, removerIds: VR.removerIds.slice(), auto: Array.from(VR.auto), ia: Array.from(VR.ia), calc: Object.assign({}, VR.calc),
             gps: VR.gps || null, localPendente: !!VR.localPendente, localCoordenadas: VR.localCoordenadas || '',
-            marcadoNoMapa: !!VR.marcadoNoMapa, enderecoMapa: VR.enderecoMapa || '', totalAuto: !!VR.totalAuto
+            marcadoNoMapa: !!VR.marcadoNoMapa, enderecoMapa: VR.enderecoMapa || '', totalAuto: !!VR.totalAuto, aberto: VR.aberto || null // v27
           },
           arquivos
         };
@@ -1557,6 +1563,7 @@ const Veiculos = (() => {
     if (!(await preparar('v-registro', tela))) { toast('Este veículo não existe mais.'); return; }
     App().mostrarTela('v-registro', { dados: d.tela });
     Object.assign(VR.r, d.r);
+    VR.aberto = d.aberto || null; // v27 (rascunho de antes: vale tudo o que está nele, como era)
     VR.removerIds = d.removerIds || [];
     VR.auto = new Set(d.auto || []);
     VR.ia = new Set(d.ia || []);
@@ -2814,6 +2821,15 @@ const Veiculos = (() => {
     if (r.tipo === 'galeria') { r.valor = null; r.formaPagamento = ''; }
   }
 
+  // v27: a tela ficou aberta e o gasto mudou por outro caminho (a IA leu, outro celular, o organizador): só o que a pessoa mudou aqui entra por cima
+  const CAMPOS_JUNTAR = ['data', 'valor', 'formaPagamento', 'descricao', 'hodometro', 'combustivel', 'tanqueCheio', 'precoLitro', 'litros', 'seguradora', 'apolice',
+    'validade', 'local', 'lat', 'lng', 'observacao', 'desconto', 'itens', 'pneus', 'cnpj', 'conferido', 'qrNota', 'fonte'];
+  function juntarComSalvo(meu, aberto, salvo, campos) {
+    if (!aberto || !salvo) return;
+    const txt = (v) => JSON.stringify(v === undefined || v === '' ? null : v);
+    campos.forEach((k) => { if (txt(meu[k]) === txt(aberto[k]) && txt(salvo[k]) !== txt(aberto[k])) meu[k] = JSON.parse(JSON.stringify(salvo[k] === undefined ? null : salvo[k])); });
+  }
+
   async function salvarRegistro() {
     if (!VR) return;
     if (VR.lendo && !VR.lote) { toast('Aguarde: a IA ainda está lendo.'); return; } // a nota da oficina (manutenção)
@@ -2885,16 +2901,35 @@ const Veiculos = (() => {
     r.localPendente = !!(VR.localPendente && r.local && r.local === VR.localCoordenadas);
     r.localCoordenadas = r.localPendente ? VR.localCoordenadas : '';
     r.alteradoEm = Date.now();
+    r.salvoEm = r.alteradoEm; // v27: foi este formulário que salvou (o rascunho dele pode sair)
     r.sync = 'pendente';
     const botao = $('vr-salvar');
     botao.disabled = true;
     try {
       // o mais recente salvo no aparelho (a sincronização pode ter atualizado algo)
       const salvo = await Banco.obter('registros', r.id);
+      if (VR.modo !== 'novo' && (!salvo || salvo.excluirPendente)) { // v27: excluído (em outro celular) enquanto a tela estava aberta
+        const isto = t.isto ? (t.isto.charAt(0).toUpperCase() + t.isto.slice(1)).replace(/ \(.*\)/, '') : 'Este gasto';
+        const fem = /^Esta /.test(isto);
+        const resp = await App().escolher(`${isto} foi ${fem ? 'excluída' : 'excluído'} em outro celular enquanto você mexia ${fem ? 'nela' : 'nele'}.`, [
+          { texto: 'Guardar como ' + (fem ? 'nova' : 'novo'), valor: 'novo', classe: 'primario' }, { texto: 'Não guardar', valor: 'nao' }], { importante: true });
+        if (!resp) return; // continua na tela
+        if (resp === 'nao') {
+          Rascunho.apagar();
+          VR.alterado = false; VR.fotosNovas = []; VR.audiosNovos = []; VR.notaOficina = [];
+          App().voltar();
+          return;
+        }
+        Object.assign(r, { id: novoId(), criadoEm: Date.now(), versaoBase: 0 });
+        ['srv', 'tentouEnviar', 'qtdFotos', 'participante', 'recusa', 'recuperar', 'meu', 'conferido'].forEach((k) => { delete r[k]; });
+        VR.modo = 'novo'; VR.aberto = null; VR.arquivos = []; VR.removerIds = [];
+      }
       if (salvo) {
-        ['versaoBase', 'tentouEnviar', 'qtdFotos', 'participante', 'chaveNota', 'tentativasEndereco', 'srv'].forEach((k) => {
+        ['versaoBase', 'tentouEnviar', 'qtdFotos', 'participante', 'chaveNota', 'tentativasEndereco', 'srv', 'recuperar'].forEach((k) => {
           if (salvo[k] !== undefined) r[k] = salvo[k];
         });
+        juntarComSalvo(r, VR.aberto, salvo, CAMPOS_JUNTAR); // v27: o que a pessoa não mudou aqui fica como está guardado agora
+        delete r.recusa;
       }
       // v17: o gasto, as fotos e os áudios vão juntos, numa gravação só (ou tudo, ou nada), gravada de verdade no celular
       const ops = [['registros', r]];

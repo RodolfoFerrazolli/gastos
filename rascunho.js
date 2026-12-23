@@ -113,8 +113,12 @@ const Rascunho = (() => {
       const r = await Banco.lerConfig(PREF + id, null);
       if (!r || (r.contaId || '') !== conta) continue;
       // o app fechou logo depois de gravar (antes de apagar o rascunho): já está salvo, o rascunho sai sozinho
+      // v27: só quando foi este formulário que salvou (salvoEm). Antes, bastava outro celular ou a leitura da IA mudar o
+      // lançamento depois do rascunho, e o que a pessoa tinha digitado sumia.
       const salvo = r.alvo && r.alvo.id ? await Banco.obter(r.alvo.loja, r.alvo.id) : null;
-      if (salvo && !salvo.excluirPendente && (salvo.alteradoEm || 0) >= (r.quando || 0)) { apagar(id); continue; }
+      const d = r.dados || {};
+      const eraNovo = r.tipo === 'veiculo' ? !d.veiculoId : (r.tipo === 'lanc' || r.tipo === 'reg') ? d.modo === 'novo' : true;
+      if (salvo && !salvo.excluirPendente && (eraNovo || (salvo.salvoEm || 0) >= (r.quando || 0))) { apagar(id); continue; }
       res.push(r);
     }
     return res.sort((a, b) => (b.quando || 0) - (a.quando || 0));

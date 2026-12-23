@@ -196,7 +196,7 @@ const Instalar = (() => {
         '<button class="botao verde" type="button" data-inst-chrome="1">Abrir no Chrome</button>';
     } else if (s === 'iphone-safari' || s === 'iphone-outro') {
       // no iPhone, o app instalado não enxerga o que ficou aqui no navegador: o que falta vai antes para o servidor
-      const n = await Sync.pendentes({ semLeitura: true });
+      const n = await Sync.pendentes({ semLeitura: true, tudo: true }); // v27: também localizações, contas fixas e Radar
       if (n && Sync.conexao() !== 'offline') Sync.enviarTudoAgora();
       const nota = !n ? 'No iPhone, o app instalado não enxerga o que foi feito aqui no navegador: por isso você entra de novo, com o mesmo nome e senha.'
         : Sync.conexao() === 'offline' ? 'Antes de instalar, ligue o Wi-Fi ou os dados móveis por um instante: o app envia o que ainda está só aqui (no iPhone, o app instalado não enxerga o que ficou no navegador).'

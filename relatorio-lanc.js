@@ -231,7 +231,7 @@ const RelLanc = (() => {
     if (partes.includes('itens')) {
       const linhas = comItens.map(({ x, it }) => [x.data, x.estabelecimento || x.descricao, (it.nome || 'Item') + (it.auto ? ' 🤖' : ''), it.qtd, it.unidade || '', it.unitario, it.valor, x.categoria]);
       const somaItens = r2(comItens.reduce((s, c) => s + (Number(c.it.valor) || 0), 0));
-      const porProduto = agrupar(comItens.map(c => ({ valor: Number(c.it.valor) || 0, nome: c.it.nome })), c => arrumarNome(String(c.nome || 'Item').split(' ').slice(0, 2).join(' '))).sort((a, b) => b.total - a.total).slice(0, 10);
+      const porProduto = agrupar(comItens.filter(c => !(Number(c.it.valor) < 0)).map(c => ({ valor: Number(c.it.valor) || 0, nome: c.it.nome })), c => arrumarNome(String(c.nome || 'Item').split(' ').slice(0, 2).join(' '))).sort((a, b) => b.total - a.total).slice(0, 10);
       aba('itens', 'Itens das notas', [
         { t: 'tabela', cols: [C('Data', 'data', 85), C('Estabelecimento', 'texto', 180), C('Produto', 'texto', 220), C('Qtd', 'num3', 70), C('Unid.', 'texto', 50), C('Preço unit.', 'brl', 95), C('Valor', 'brl', 95), C('Categoria', 'texto', 110)],
           linhas, total: ['', '', 'Total dos itens', '', '', '', somaItens, ''] },

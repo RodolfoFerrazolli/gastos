@@ -652,11 +652,6 @@ const Camera = (() => {
   const CHAVE_LENTES = 'lentesCamera'; // { assinatura, lentes: [{ deviceId, fator }], em }
   const MAX_LENTES = 4;
 
-  function arredondarFator(f) {
-    if (f < 0.95) return Math.max(0.3, Math.round(f * 10) / 10);
-    if (f >= 5.5) return [6, 8, 10, 15].reduce((m, x) => (Math.abs(Math.log(x / f)) < Math.abs(Math.log(m / f)) ? x : m), 10); // zoom grande: medida menos precisa
-    return Math.max(2, Math.round(f));
-  }
   function textoFator(f, ativo) {
     const t = Number.isInteger(Math.round(f * 10) / 10) ? String(Math.round(f)) : (Math.round(f * 10) / 10).toFixed(1).replace('.', ',');
     if (ativo) return t + '×';

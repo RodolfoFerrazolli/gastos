@@ -255,6 +255,19 @@ const Lugares = (() => {
       .filter(x => x.d <= Math.max(RAIO, Math.min(400, (pos.precisao || 0)))).sort((a, b) => a.d - b.d);
     return l[0] || null;
   }
+  /** v27: "Piraju - SP": a cidade do lançamento (com endereço) mais perto desse dia, até 45 dias (para procurar uma loja sem o GPS). */
+  async function cidadeDoDia(ms) {
+    let melhor = '';
+    let dif = 45 * 86400000;
+    (await Banco.todos('lancamentos')).forEach((l) => {
+      if (l.excluirPendente || !l.endereco || l.online === true) return;
+      const d = Math.abs((l.dataHora || l.criadoEm || 0) - ms);
+      if (d >= dif) return;
+      const m = String(l.endereco).replace(/\b\d{5}-?\d{3}\b/g, '').replace(/,?\s*Brasil\s*$/i, '').replace(/[\s,]+$/, '').match(/([^,\-–]+?)\s*[-–,]\s*([A-Z]{2})$/);
+      if (m && m[1].trim().length > 2 && !/\d/.test(m[1])) { melhor = m[1].trim() + ' - ' + m[2]; dif = d; }
+    });
+    return melhor;
+  }
   async function doNome(nome, cat) {
     const k = normalizar(nome);
     if (!k) return [];
@@ -355,16 +368,13 @@ const Lugares = (() => {
   // ------------------------------------------------------------------
   //  Sincronização (o servidor guarda os lugares de cada conta)
   // ------------------------------------------------------------------
-  async function sincronizar({ enviar = true } = {}) {
-    const lista = await carregar();
-    const pend = lista.filter(x => x.sync === 'pendente');
-    let r;
-    try {
-      r = await Api.chamar('lugares', { lugares: enviar ? pend.map(x => { const o = Object.assign({}, x); delete o.sync; return o; }) : [] }, { tempoMs: 30000 });
-    } catch (e) {
-      if (e && e.codigo === 'acao_desconhecida') return { antigo: true }; // servidor ainda na v11
-      throw e;
-    }
+  /** v27: o que falta enviar (vai junto com o resto, num pedido só). */
+  async function prepararEnvio({ enviar = true } = {}) {
+    if (!enviar) return [];
+    return (await carregar()).filter(x => x.sync === 'pendente').map(x => { const o = Object.assign({}, x); delete o.sync; return o; });
+  }
+  /** v27: a resposta do servidor (a lista da conta) entra aqui; o que mudou durante o envio continua na fila. */
+  async function aplicarResposta(r) {
     const doServidor = new Map((r.lugares || []).map(x => [x.id, x]));
     const atual = await carregar();
     const novo = [];
@@ -377,8 +387,19 @@ const Lugares = (() => {
       novo.push(Object.assign({}, s, { sync: 'ok' }));
     });
     doServidor.forEach((s, id) => { if (!vistos.has(id)) novo.push(Object.assign({}, s, { sync: 'ok' })); });
-    await gravarGuardados(novo);
-    return { enviados: enviar ? pend.length : 0 };
+    if (JSON.stringify(novo) !== JSON.stringify(atual)) await gravarGuardados(novo); // (igual: não refaz as contas dos lugares)
+  }
+  async function sincronizar({ enviar = true } = {}) {
+    const corpo = await prepararEnvio({ enviar });
+    let r;
+    try {
+      r = await Api.chamar('lugares', { lugares: corpo }, { tempoMs: 30000 });
+    } catch (e) {
+      if (e && e.codigo === 'acao_desconhecida') return { antigo: true }; // servidor ainda na v11
+      throw e;
+    }
+    await aplicarResposta(r);
+    return { enviados: corpo.length };
   }
   async function pendentes() { return (await carregar()).filter(x => x.sync === 'pendente').length; }
 
@@ -1188,7 +1209,7 @@ const Lugares = (() => {
   ligar();
 
   return {
-    ehTela, ir, mostrar, podeSair, aoSincronizar, invalidar, sincronizar, pendentes,
+    ehTela, ir, mostrar, podeSair, aoSincronizar, invalidar, sincronizar, prepararEnvio, aplicarResposta, pendentes,
     indice, daCategoria, porId, perto, doNome, guardar, marcarPontoDoNome, pontoPeloNome, talvezGuardarPonto,
     excluir, juntar, checarNovo, perguntarDuplicado, mesmoEndereco, // v18
     escolherNoMapa, mapaAberto, fecharMapa: () => fecharMapa(null), chipsHtml, infoCat, catDeLanc, catDeReg, nomeDoLocal, temPonto,
@@ -1196,6 +1217,7 @@ const Lugares = (() => {
     diagnostico, // V16: vai junto no pedido do 🐞
     aplicarAprendido, avisoDaNota, mascararDoc, fichas, // v23: o estabelecimento aprendido pela nota
     conhecidaOnline, ehOnline, corrigirOnline, marcarLancamentosOnline, // v24: lojas online
+    cidadeDoDia, // v27
     // usados nos testes
     _normalizar: normalizar, _aprenderPonto: aprenderPonto, _distancia: distancia, _mapaAtual: () => (M ? M.mapa : null)
   };

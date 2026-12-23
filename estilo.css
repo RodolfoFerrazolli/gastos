@@ -1998,10 +1998,55 @@ button.grupo-topo { padding-top: 8px; padding-bottom: 8px; margin-top: -8px; mar
 .hs-tab td.a { color: #9ca3af; text-decoration: line-through; }
 .hs-tab td.d { color: #1d3a5c; font-weight: 700; }
 .hs-ul { padding-left: 20px; margin: 6px 0 12px; }
-.ver-hist { margin-top: 18px; }
+.ver-hist { margin: 18px 18px 0; }
 .ver-hist:empty { display: none; }
 .ver-hist h4 { margin: 0 0 8px; font-size: 15px; color: #1f2937; }
 .vh-l { display: flex; gap: 10px; padding: 6px 0; font-size: 13.5px; color: #374151; }
 .vh-l .p { width: 12px; height: 12px; border-radius: 50%; background: #2f6fb0; flex: none; margin-top: 4px; box-shadow: 0 0 0 3px #dbe8f6; }
 .vh-l .q { color: #6b7280; min-width: 92px; flex: none; }
 .vh-l small { color: #6b7280; }
+
+/* ===== v27 ===== */
+#tela-boas-vindas p.erro, #tela-senha p.erro { color: var(--vermelho); } /* a mensagem de erro ao entrar saía cinza */
+label.marcar.com-texto { align-items: flex-start; margin-top: 12px; }
+label.marcar.com-texto input { margin-top: 1px; flex: none; }
+label.marcar.com-texto span { display: flex; flex-direction: column; }
+label.marcar.com-texto b { color: var(--texto); font-weight: 700; }
+label.marcar.com-texto small { color: var(--cinza); font-size: 14px; line-height: 1.35; }
+.alerta-caixa.recusados { gap: 2px; }
+.alerta-caixa.recusados .rec-l { margin-top: 2px; }
+.alerta-caixa.recusados .linha-botoes { margin-top: 10px; }
+.caixa-ia.leitura-chegou { background: #e7f5ec; color: #1c5a36; margin-bottom: 10px; }
+.caixa-ia.leitura-chegou .linha-botoes { margin: 8px 0 0; }
+/* descontos */
+.item-linha.com-menos { grid-template-columns: 1fr 44px 44px; }
+.item-linha .i-menos { font-weight: 800; color: #b42318; }
+.item-linha.desc .i-menos { background: #b42318; color: #fff; border-color: #b42318; }
+.item-linha.desc { background: #fff6f5; border-color: #f3c9c3; }
+.item-linha.desc .i-nome { color: #9f1d12; font-weight: 700; }
+.item-linha.desc .i-qtd { background: #f1f3f5; color: #6b7280; }
+.item-linha.desc .i-unit, .item-linha.desc .i-valor { color: #b42318; font-weight: 700; padding-left: 26px;
+  background: #fff url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='4'><rect width='12' height='3' y='0.5' rx='1.5' fill='%23b42318'/></svg>") no-repeat 9px center; }
+.i-desc { grid-column: 1 / -1; font-size: 13px; color: #1e7a44; }
+.ver-item.desc > div { color: #9f1d12; font-weight: 700; }
+.ver-item.desc > b { color: #b42318; }
+.ver-item small.com-desc { color: #1e7a44; font-weight: 600; }
+/* localização automática */
+.rot-local { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; }
+#f-local-st { min-height: 24px; margin-bottom: 4px; display: inline-flex; align-items: flex-end; }
+.lc-st { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 700; padding: 2px 9px 2px 6px; border-radius: 12px; line-height: 20px; }
+.lc-st.busca { background: #eef3f9; color: #456684; }
+.lc-st.busca i { width: 13px; height: 13px; border-radius: 50%; border: 2.5px solid #b9cde2; border-top-color: #2f6fb0; display: inline-block; animation: exp-girar .9s linear infinite; }
+.lc-st.ok { background: #e3f6ea; color: #1e7a44; }
+.lc-st.ok i { width: 17px; height: 17px; border-radius: 50%; background: #22a55a; color: #fff; font-style: normal; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; }
+.lc-st.nao { background: #fff4e5; color: #9a5b12; padding-left: 9px; }
+.lc-st.mao { background: #eef0f3; color: #4b5563; padding-left: 9px; }
+.campo-posto > * { pointer-events: none; } /* o toque é sempre do botão (a linha é redesenhada quando a pessoa sai do Estabelecimento) */
+.campo-posto.buscando { border-style: dashed; background: #f8fafc; }
+.campo-posto.buscando .cp-tx b { color: #6b7785; font-weight: 600; }
+/* histórico */
+.hs-tag { display: inline-block; margin-left: 6px; font-size: 12px; font-weight: 700; background: #fde8d0; color: #9a3412; border-radius: 9px; padding: 1px 8px; }
+.hs-tab td.n { color: #6b7280; }
+.cf-nota { margin: 0 0 10px; color: #4b5563; font-size: 15px; line-height: 1.4; }
+.cf-card { background: #f6f8fb; border: 1px solid #e3e8ee; border-radius: 10px; padding: 10px 12px; margin: 2px 0 12px; font-size: 14.5px; color: #374151; overflow-wrap: anywhere; }
+.cf-card b { display: block; font-size: 16px; color: #1f2937; }

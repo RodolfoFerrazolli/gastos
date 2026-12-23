@@ -2,6 +2,8 @@
 //  v26: HISTÓRICO (Configurações › 🕘 Histórico)
 //  Tudo o que foi feito ou mudado na conta, em ordem, de todos os celulares da conta, da IA e do organizador.
 //  Fica no servidor (12 meses). Lançamento excluído: "↩ Restaurar". Alteração: "↩ Voltar como estava antes".
+//  v27: os botões ficam no próprio item (quem diz o que dá para fazer é o servidor), o que foi lançado pode ser excluído daqui,
+//  tudo pergunta antes e gera um histórico novo. O modelo do celular não aparece mais.
 //  No "Ver lançamento" aparece o "🕘 Histórico deste lançamento".
 //  O que só o celular sabe (configurações, Limpar dados) vai para o servidor na sincronização (evento()).
 // =====================================================================
@@ -13,7 +15,7 @@ const Historico = (() => {
   const FILTROS = [['tudo', 'Tudo'], ['lanc', 'Lançamentos'], ['vei', 'Veículos'], ['lug', 'Localizações'], ['cfg', 'Configurações']];
   const GRUPO = { lancamento: 'lanc', contaFixa: 'lanc', registro: 'vei', veiculo: 'vei', lugar: 'lug', config: 'cfg', conta: 'cfg' };
   const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
-  const E = { itens: [], fim: true, aparelhos: {}, filtro: 'tudo', busca: '', carregando: false, erro: '', offlineDe: 0, meuAparelho: '' };
+  const E = { itens: [], fim: true, aparelhos: {}, filtro: 'tudo', busca: '', carregando: false, erro: '', offlineDe: 0, meuAparelho: '', cursor: 0 };
 
   function ehTela(t) { return TELAS.includes(t); }
   async function ir() { E.filtro = 'tudo'; E.busca = ''; App().mostrarTela('historico'); montarBase(); await carregar(); }
@@ -33,9 +35,11 @@ const Historico = (() => {
       const p = await Perfil.obter();
       E.meuAparelho = (p && p.aparelhoId) || '';
       const antes = mais && E.itens.length ? E.itens[E.itens.length - 1].quando : 0;
-      const r = await Api.chamar('historico', antes ? { antes } : {}, { tempoMs: 30000 });
-      E.itens = mais ? E.itens.concat(r.itens || []) : (r.itens || []);
+      const r = await Api.chamar('historico', mais && E.cursor ? { cursor: E.cursor } : antes ? { antes } : {}, { tempoMs: 30000 });
+      const jaTem = new Set(mais ? E.itens.map(h => h.id) : []);
+      E.itens = (mais ? E.itens.concat((r.itens || []).filter(h => !jaTem.has(h.id))) : (r.itens || [])).sort((a, b) => b.quando - a.quando); // o que chegou atrasado entra no lugar certo
       E.fim = r.fim !== false;
+      E.cursor = Number(r.cursor) || 0; // v27 (0: servidor de antes, a página é pela hora)
       E.aparelhos = Object.assign({}, E.aparelhos, r.aparelhos || {});
       E.offlineDe = 0;
       if (!mais) try { await Banco.gravarConfig('histCache', { em: Date.now(), itens: E.itens.slice(0, 300), aparelhos: E.aparelhos, fim: E.fim }); } catch (e) { /* opcional */ }
@@ -65,14 +69,10 @@ const Historico = (() => {
     if (d.toDateString() === ontem.toDateString()) return 'Ontem · ' + base;
     return base;
   }
-  function nomeAparelho(h) {
-    if (h.quem === 'IA') return '';
-    if (h.quem === 'organizador') return 'organizador';
-    if (!h.aparelhoId) return '';
-    const n = String(E.aparelhos[h.aparelhoId] || '').trim();
-    if (h.aparelhoId === E.meuAparelho) return n ? n.slice(0, 16) : 'este celular';
-    return (n || 'outro celular').slice(0, 16);
-  }
+function nomeAparelho(h) { return h.quem === 'organizador' ? 'organizador' : ''; }
+  /** v27: as linhas antigas de "Criou a conta" e "Entrou num celular" tinham o modelo ("SM-S926B · Android 14 · Chrome 131"): fica só o resto. */
+  const SEGUE = /^(android|ios|ipados|windows|mac|linux|chrom|headlesschrome|samsung internet|firefox|safari|edge|opera|brave|vivaldi|duckduckgo|app |navegador)/i;
+  function resumoDe(h) { return h.tipo === 'aparelho' ? String(h.resumo || '').split(' · ').filter(x => SEGUE.test(x.trim())).join(' · ') : (h.resumo || ''); }
   function icone(h) {
     const t = h.titulo || '';
     if (h.tipo === 'ia') return ['✨', 'c-ia'];
@@ -99,8 +99,16 @@ const Historico = (() => {
     if (det.length > max) linhas.push(`e mais ${det.length - max}…`);
     return `<div class="dif">${linhas.join('<br>')}</div>`;
   }
-  const podeRestaurar = (h) => h.tipo === 'excluiu' && (h.objeto === 'lancamento' || h.objeto === 'registro');
-  const podeDesfazer = (h) => h.tipo === 'alterou' && (h.objeto === 'lancamento' || h.objeto === 'registro') && h.detalhes && h.detalhes.length;
+  // o que dá para fazer em cada item: o servidor diz (h.pode). Servidor de antes (v25): como era.
+  const doServidorNovo = () => E.itens.some(h => h.pode !== undefined || h.excluido !== undefined);
+  const ehGasto = (h) => h.objeto === 'lancamento' || h.objeto === 'registro';
+  const podeRestaurar = (h) => h.pode === 'restaurar' || (!doServidorNovo() && h.tipo === 'excluiu' && ehGasto(h));
+  const podeDesfazer = (h) => !!(h.detalhes && h.detalhes.length) && (h.pode === 'voltar' || (!doServidorNovo() && h.tipo === 'alterou' && ehGasto(h)));
+  const podeExcluir = (h) => h.pode === 'excluir';
+  function botaoHtml(h) {
+    const b = (acao, texto, cls) => `<div class="hs-res"><button class="botao${cls ? ' ' + cls : ''}" type="button" data-hs-acao="${acao}" data-id="${esc(h.id)}">${texto}</button></div>`;
+    return podeDesfazer(h) ? b('voltar', '↩ Voltar como estava antes') : podeRestaurar(h) ? b('restaurar', '↩ Restaurar') : podeExcluir(h) ? b('excluir', '🗑️ Excluir', 'perigo') : '';
+  }
 
   function normal(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
   function filtrados() {
@@ -131,8 +139,7 @@ const Historico = (() => {
         const [ic, cor] = icone(h);
         const ap = nomeAparelho(h);
         html += `<div class="hs-it" data-hs="${esc(h.id)}"><span class="hs-ic ${cor}">${ic}</span><div class="hs-tx"><b>${esc(h.titulo)}</b>` +
-          (h.resumo ? `<span class="sub">${esc(h.resumo)}</span>` : '') + difHtml(h.detalhes) +
-          (podeRestaurar(h) ? `<div class="hs-res"><button class="botao" type="button" data-hs-res="${esc(h.id)}">↩ Restaurar</button></div>` : '') +
+          (resumoDe(h) && !(h.tipo === 'desfez' && (h.detalhes || []).length) ? `<span class="sub">${esc(resumoDe(h))}</span>` : '') + (h.excluido ? '<span class="hs-tag">excluído</span>' : '') + difHtml(h.detalhes) + botaoHtml(h) +
           `</div><div class="hs-hr">${hora(h.quando)}${ap ? `<br><span class="ap">${esc(ap)}</span>` : ''}</div></div>`;
       });
     }
@@ -142,34 +149,34 @@ const Historico = (() => {
   }
 
   // ---------------- detalhe ----------------
-  async function existeLocal(h) {
-    if (h.objeto === 'lancamento') { const l = await Banco.obter('lancamentos', h.objetoId); return !!(l && !l.excluido); }
-    if (h.objeto === 'registro') { const r = await Banco.obter('registros', h.objetoId); return !!(r && !r.excluido); }
-    return false;
+async function existeLocal(h) {
+    if (!ehGasto(h)) return false;
+    const o = await Banco.obter(h.objeto === 'registro' ? 'registros' : 'lancamentos', h.objetoId);
+    return !!(o && !o.excluirPendente);
   }
   async function detalhe(h) {
     const [ic] = icone(h);
-    const ap = nomeAparelho(h);
     const d = new Date(h.quando);
-    const quem = h.quem === 'IA' ? 'pela IA' : h.quem === 'organizador' ? 'pelo organizador' : h.aparelhoId === E.meuAparelho ? `neste celular${ap && ap !== 'este celular' ? ' (' + esc(ap) + ')' : ''}` : (ap ? 'no ' + esc(ap) : '');
+    const quem = h.quem === 'IA' ? 'pela IA' : h.quem === 'organizador' ? 'pelo organizador' : !h.aparelhoId ? '' : h.aparelhoId === E.meuAparelho ? 'neste celular' : 'em outro celular';
     const tab = h.detalhes && h.detalhes.length
       ? '<table class="hs-tab"><tr><th></th><th>Antes</th><th>Depois</th></tr>' +
         h.detalhes.map(x => `<tr><td>${esc(x.l)}</td><td class="a">${esc(x.a)}</td><td class="d">${esc(x.d)}</td></tr>`).join('') + '</table>'
-      : (h.resumo ? `<p>${esc(h.resumo)}</p>` : '');
+      : (resumoDe(h) ? `<p>${esc(resumoDe(h))}</p>` : '');
     const abrir = await existeLocal(h);
     const nomeObj = h.objeto === 'registro' ? 'o gasto' : 'o lançamento';
+    const acoes = { voltar: desfazer, restaurar, excluir };
     const html = '<div class="fundo-dialogo"><div class="dialogo hs-det" role="dialog">' +
       `<h3>${ic} ${esc(h.titulo)}</h3><div class="q">${ddmm(d)} às ${hora(h.quando)}${quem ? ' · ' + quem : ''}</div>${tab}` +
       '<div class="botoes coluna">' +
       (abrir ? `<button class="botao primario" type="button" id="hs-abrir">Abrir ${nomeObj}</button>` : '') +
-      (podeDesfazer(h) ? '<button class="botao" type="button" id="hs-desfazer">↩ Voltar como estava antes</button>' : '') +
-      (podeRestaurar(h) ? '<button class="botao primario" type="button" id="hs-restaurar">↩ Restaurar</button>' : '') +
+      (podeDesfazer(h) ? '<button class="botao" type="button" data-hs-det="voltar">↩ Voltar como estava antes</button>' : '') +
+      (podeRestaurar(h) ? '<button class="botao primario" type="button" data-hs-det="restaurar">↩ Restaurar</button>' : '') +
+      (podeExcluir(h) ? '<button class="botao perigo" type="button" data-hs-det="excluir">🗑️ Excluir</button>' : '') +
       '<button class="botao" type="button" id="hs-fechar">Fechar</button></div></div></div>';
     App().abrirDialogo(html, () => {}, { fora: true });
     $('hs-fechar').onclick = () => App().fecharDialogo();
     if ($('hs-abrir')) $('hs-abrir').onclick = () => { App().fecharDialogo(); App().quandoHistoricoPronto(() => App().abrirVer({ tipo: h.objeto === 'registro' ? 'reg' : 'lanc', id: h.objetoId })); };
-    if ($('hs-desfazer')) $('hs-desfazer').onclick = () => { App().fecharDialogo(); App().quandoHistoricoPronto(() => desfazer(h)); };
-    if ($('hs-restaurar')) $('hs-restaurar').onclick = () => { App().fecharDialogo(); App().quandoHistoricoPronto(() => restaurar(h)); };
+    $('dialogo').querySelectorAll('[data-hs-det]').forEach((b) => { b.onclick = () => { App().fecharDialogo(); App().quandoHistoricoPronto(() => acoes[b.dataset.hsDet](h)); }; });
   }
 
   async function acaoNoServidor(acao, h, textoOk) {
@@ -187,14 +194,58 @@ const Historico = (() => {
       return false;
     }
   }
-  async function desfazer(h) {
-    const lista = h.detalhes.map(d => `<li>${esc(d.l)}: volta para <b>${esc(d.a)}</b></li>`).join('');
-    const ok = await App().escolher(`<h2>↩ Voltar como estava antes?</h2><ul class="hs-ul">${lista}</ul>`, [{ valor: 'sim', texto: 'Voltar', classe: 'primario' }, { valor: 'nao', texto: 'Cancelar' }], { html: true });
+async function desfazer(h) {
+    const nome = (/“(.+)”/.exec(h.titulo) || [])[1] || (h.objeto === 'registro' ? 'O gasto' : 'O lançamento');
+    const linhas = h.detalhes.map(d => `<tr><td>${esc(d.l)}</td><td class="n">${esc(d.d)}</td><td class="d">${esc(d.a)}</td></tr>`).join('');
+    const ok = await App().escolher(`<h2>↩ Voltar como estava antes?</h2><p class="cf-nota">“${esc(nome)}” vai ficar assim:</p>` +
+      `<table class="hs-tab"><tr><th></th><th>Agora</th><th>Vai voltar para</th></tr>${linhas}</table><p class="cf-nota">Tem certeza? Isso também fica anotado no Histórico.</p>`,
+    [{ valor: 'sim', texto: 'Sim, voltar', classe: 'primario' }, { valor: 'nao', texto: 'Cancelar' }], { html: true });
     if (ok !== 'sim') return;
     await acaoNoServidor('histDesfazer', h, 'Pronto: voltou como estava antes.');
   }
-  async function restaurar(h) {
+async function restaurar(h) {
+    const nome = (/“(.+)”/.exec(h.titulo) || [])[1] || '';
+    const ok = await App().escolher(`<h2>↩ Restaurar?</h2>${cartao(nome, h.resumo)}<p class="cf-nota">Tem certeza? Ele volta para os seus gastos e isso também fica anotado no Histórico.</p>`,
+      [{ valor: 'sim', texto: 'Sim, restaurar', classe: 'primario' }, { valor: 'nao', texto: 'Cancelar' }], { html: true });
+    if (ok !== 'sim') return;
     await acaoNoServidor('histRestaurar', h, h.objeto === 'registro' ? 'Pronto: o gasto voltou.' : 'Pronto: o lançamento voltou.');
+  }
+  const cartao = (nome, resto) => (nome || resto ? `<div class="cf-card">${nome ? `<b>${esc(nome)}</b>` : ''}${esc(resto || '')}</div>` : '');
+  /** v27: exclui o que foi lançado (do mesmo jeito das outras telas: funciona sem internet, e dá para restaurar depois). */
+  async function excluir(h) {
+    const reg = h.objeto === 'registro';
+    if (!(await existeLocal(h))) { // ainda não está neste celular: baixa antes
+      App().toast('Um instante…', 20000);
+      await Sync.esperarParar(15000);
+      await Sync.sincronizar({ somenteBaixar: true }).catch(() => null);
+      $('toast').classList.add('oculto');
+      if (!(await existeLocal(h))) { await App().avisar(navigator.onLine ? 'Ele não existe mais.' : 'Sem internet agora. Conecte-se e tente de novo.'); if (navigator.onLine) await carregar(); return; }
+    }
+    let nome = '';
+    let resto = h.resumo || h.titulo;
+    let apagar = null;
+    if (reg) {
+      const x = await Veiculos.paraSegurar(h.objetoId);
+      if (!x || !x.pode) { await App().avisar('Só quem lançou (ou o dono do veículo) pode excluir.'); return; }
+      nome = h.titulo.replace(/^(Lançou|Cadastrou|Registrou)\s*/i, '');
+      nome = nome.charAt(0).toUpperCase() + nome.slice(1);
+      apagar = x.excluir;
+    } else {
+      const l = await Banco.obter('lancamentos', h.objetoId);
+      nome = App().descricaoLanc(l);
+      const dt = l.dataHora ? new Date(l.dataHora).toLocaleDateString('pt-BR') : '';
+      resto = [l.estabelecimento && l.estabelecimento !== nome ? l.estabelecimento : '', dt, l.valorTotal != null ? App().brl(l.valorTotal) : '', l.meioPagamento].filter(Boolean).join(' · ');
+      apagar = () => App().excluirLancamentoId(h.objetoId);
+    }
+    const ok = await App().escolher(`<h2>🗑️ Excluir este ${reg ? 'gasto' : 'lançamento'}?</h2>${cartao(nome, resto)}<p class="cf-nota">Tem certeza? Se mudar de ideia, dá para restaurar depois aqui no Histórico.</p>`,
+      [{ valor: 'sim', texto: 'Sim, excluir', classe: 'perigo' }, { valor: 'nao', texto: 'Cancelar' }], { html: true });
+    if (ok !== 'sim') return;
+    await apagar();
+    E.itens.forEach((x) => { if (x.objetoId === h.objetoId) { if (x.tipo === 'novo') x.excluido = true; if (x.pode) x.pode = ''; } }); // já aparece como excluído
+    render();
+    if (!navigator.onLine) return;
+    await Sync.enviarTudoAgora().catch(() => null);
+    if (App().telaAtual() === 'historico') await carregar();
   }
 
   // ---------------- "🕘 Histórico deste lançamento" (Ver lançamento) ----------------
@@ -209,14 +260,14 @@ const Historico = (() => {
     if (!itens.length || !el.isConnected) return;
     const p = await Perfil.obter();
     E.meuAparelho = (p && p.aparelhoId) || E.meuAparelho;
-    itens.sort((a, b) => a.quando - b.quando);
+    itens.sort((a, b) => (b.tipo === 'novo') - (a.tipo === 'novo') || a.quando - b.quando); // "Lançou…" é sempre o primeiro
     const linha = (h) => {
       const d = new Date(h.quando);
       let tx = h.titulo;
       if (h.detalhes && h.detalhes.length) tx = h.detalhes.map(x => `${x.l}: ${x.a} → ${x.d}`).join(' · ');
       else if (h.tipo === 'ia') tx = h.titulo.replace(/:\s*“.*$/, '') + (h.resumo && /revisar|data falada/.test(h.resumo) ? ' · ' + h.resumo.split(' · ').filter(x => /revisar|data falada/.test(x)).join(' · ') : '');
       const ap = nomeAparelho(h);
-      return `<div class="vh-l"><span class="p"></span><span class="q">${ddmm(d)} ${hora(h.quando)}</span><span>${esc(tx)}${ap && h.tipo !== 'ia' ? ` <small>(${esc(ap)})</small>` : ''}</span></div>`;
+      return `<div class="vh-l"><span class="p"></span><span class="q">${ddmm(d)} ${hora(h.quando)}</span><span>${esc(tx)}${ap ? ` <small>(${esc(ap)})</small>` : ''}</span></div>`;
     };
     el.innerHTML = '<h4>🕘 Histórico deste lançamento</h4>' + itens.slice(-12).map(linha).join('') +
       (itens.length > 12 ? `<small class="dica">Mostrando as últimas 12 de ${itens.length} mudanças.</small>` : '');
@@ -231,8 +282,14 @@ const Historico = (() => {
       App().agendarSync(1500);
     } catch (e) { /* o histórico é um extra */ }
   }
+  /** v27: os eventos que ainda não foram (vão junto com o resto, num pedido só). */
+  async function prepararEnvio() { return ((await Banco.lerConfig('histEventos', [])) || []).slice(0, 50); }
+  async function aplicarResposta(r, enviados) {
+    const agora = (await Banco.lerConfig('histEventos', [])) || [];
+    await Banco.gravarConfig('histEventos', agora.slice(enviados.length)); // o que entrou durante o envio fica para a próxima
+  }
   async function enviarEventos() {
-    const fila = (await Banco.lerConfig('histEventos', [])) || [];
+    const fila = await prepararEnvio();
     if (!fila.length) return { enviados: 0 };
     try {
       await Api.chamar('histEventos', { eventos: fila });
@@ -240,8 +297,7 @@ const Historico = (() => {
       if (e && e.codigo === 'acao_desconhecida') { await Banco.gravarConfig('histEventos', []); return { enviados: 0 }; } // servidor antigo
       throw e;
     }
-    const agora = (await Banco.lerConfig('histEventos', [])) || [];
-    await Banco.gravarConfig('histEventos', agora.slice(fila.length)); // o que entrou durante o envio fica para a próxima
+    await aplicarResposta(null, fila);
     return { enviados: fila.length };
   }
 
@@ -259,13 +315,16 @@ const Historico = (() => {
     $('hs-corpo').addEventListener('click', (e) => {
       if (e.target.closest('#hs-tentar')) { carregar(); return; }
       if (e.target.closest('#hs-mais')) { carregar({ mais: true }); render(); return; }
-      const r = e.target.closest('[data-hs-res]');
-      if (r) { const h = E.itens.find(x => x.id === r.dataset.hsRes); if (h) restaurar(h); return; }
+      const r = e.target.closest('[data-hs-acao]');
+      if (r) { const h = E.itens.find(x => x.id === r.dataset.id); if (h) ({ voltar: desfazer, restaurar, excluir })[r.dataset.hsAcao](h); return; }
       const it = e.target.closest('[data-hs]');
       if (it) { const h = E.itens.find(x => x.id === it.dataset.hs); if (h) detalhe(h); }
     });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ligar); else ligar();
 
-  return { ehTela, ir, mostrar, secaoVer, evento, enviarEventos };
+  /** v27: saiu da conta: nada do histórico dela fica na memória para a próxima pessoa. */
+  function esquecer() { Object.assign(E, { itens: [], fim: true, aparelhos: {}, filtro: 'tudo', busca: '', erro: '', offlineDe: 0, meuAparelho: '', cursor: 0 }); }
+
+  return { ehTela, ir, mostrar, esquecer, secaoVer, evento, enviarEventos, prepararEnvio, aplicarResposta };
 })();

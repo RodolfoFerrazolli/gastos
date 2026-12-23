@@ -63,7 +63,8 @@ const PedidosFundo = (() => {
   async function enviarUm(m, perfil, url) {
     const dados = {
       id: m.id, criadoEm: m.criadoEm, tela: m.tela, nomeTela: m.nomeTela, janela: m.janela || '', texto: m.texto || '',
-      duracao: m.duracao || 0, versaoApp: m.versaoApp || '', aparelho: m.aparelho || ''
+      duracao: m.duracao || 0, versaoApp: m.versaoApp || '', aparelho: m.aparelho || '',
+      erros: Array.isArray(m.erros) ? m.erros : [] // v27: os últimos erros do app neste celular
     };
     if (m.audio) dados.audio = { mime: m.audioMime || m.audio.type || 'audio/webm', base64: await base64(m.audio) };
     if (m.imagem) dados.imagem = { mime: 'image/jpeg', base64: await base64(m.imagem) };

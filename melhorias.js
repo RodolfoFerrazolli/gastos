@@ -105,7 +105,10 @@ const Melhorias = (() => {
     89: 'Radar - Itens escondidos', // v25
     90: 'Histórico', // v26
     91: 'Histórico - detalhe', // v26
-    92: 'Vídeo de introdução' // v26
+    92: 'Vídeo de introdução', // v26
+    93: 'Histórico - voltar como estava antes?', // v27
+    94: 'Histórico - excluir ou restaurar?', // v27
+    95: 'Trocar senha' // v27
   };
   const LISTA = { manutencao: 20, seguro: 23, ipva: 26, licenciamento: 28, multa: 30, outros: 32, galeria: 34 };
   const ITEM = { abastecimento: 19, manutencao: 21, seguro: 24, ipva: 27, licenciamento: 29, multa: 31, outros: 33, galeria: 35 };
@@ -130,6 +133,9 @@ const Melhorias = (() => {
     if (visivel('visor')) num = 8;
     else if (document.getElementById('iv-player') || document.querySelector('.dialogo.intro-video, .dialogo.iv-baixando')) num = 92; // v26
     else if (document.querySelector('.dialogo.hs-det')) num = 91; // v26
+    else if (document.querySelector('#dialogo .cf-card')) num = 94; // v27
+    else if (document.querySelector('#dialogo .cf-nota')) num = 93;
+    else if ($('dlg-desconectar')) num = 95;
     else if (document.querySelector('.aviso-pedido.feliz')) num = 60; // V10
     else if (document.querySelector('.aviso-pedido.triste')) num = 61;
     else if (document.querySelector('.folha-mais') && App().telaAtual() === 'lancamentos') num = 56;
@@ -357,17 +363,19 @@ const Melhorias = (() => {
     // V16: se o mapa foi usado há pouco, o registro do que aconteceu nele vai junto (ajuda a achar problemas em alguns celulares)
     let diagMapa = '';
     try { diagMapa = typeof Lugares !== 'undefined' && Lugares.diagnostico ? Lugares.diagnostico() : ''; } catch (e) { diagMapa = ''; }
+    const erros = typeof ErrosApp !== 'undefined' ? ErrosApp.lista() : []; // v27: os últimos erros do app neste celular
     const registro = {
       id: pedido.id, criadoEm: Date.now(), tela: pedido.tela.num ? String(pedido.tela.num) : '', nomeTela: pedido.tela.nome,
       texto: diagMapa ? (texto + '\n\n[mapa]\n' + diagMapa).slice(0, 3000) : texto,
       audio: pedido.audio, audioMime: pedido.audio ? (pedido.audio.type || 'audio/webm') : '', duracao: pedido.duracao || 0,
       imagem: pedido.imagem, fotos: pedido.fotos.map((f) => f.blob), versaoApp: typeof VERSAO_DO_APP !== 'undefined' ? VERSAO_DO_APP : '',
-      aparelho: await modeloDoCelular()
+      aparelho: await modeloDoCelular(), erros
     };
     try {
       const lista = (await Banco.lerConfig('melhoriasPendentes', [])) || [];
       lista.push(registro);
       await Banco.gravarConfig('melhoriasPendentes', lista);
+      if (erros.length) ErrosApp.limpar(); // foram com este pedido
     } catch (e) {
       $('pm-erro').textContent = 'Não foi possível guardar o pedido: ' + e.message;
       return;

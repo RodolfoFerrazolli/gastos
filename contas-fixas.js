@@ -166,16 +166,12 @@ const ContasFixas = (() => {
   // ------------------------------------------------------------------
   //  Sincronização (o servidor guarda as contas fixas de cada conta)
   // ------------------------------------------------------------------
-  async function sincronizar({ enviar = true } = {}) {
-    const lista = await carregar();
-    const pend = lista.filter(x => x.sync === 'pendente');
-    let r;
-    try {
-      r = await Api.chamar('contasFixas', { contas: enviar ? pend.map(x => { const o = Object.assign({}, x); delete o.sync; return o; }) : [] }, { tempoMs: 30000 });
-    } catch (e) {
-      if (e && e.codigo === 'acao_desconhecida') return { antigo: true }; // servidor ainda na v18
-      throw e;
-    }
+  /** v27: o que falta enviar (vai junto com o resto, num pedido só). */
+  async function prepararEnvio({ enviar = true } = {}) {
+    if (!enviar) return [];
+    return (await carregar()).filter(x => x.sync === 'pendente').map(x => { const o = Object.assign({}, x); delete o.sync; return o; });
+  }
+  async function aplicarResposta(r) {
     const doServidor = new Map((r.contas || []).map(x => [x.id, x]));
     const atual = await carregar();
     const nova = [];
@@ -188,12 +184,23 @@ const ContasFixas = (() => {
       nova.push(Object.assign({}, s, { sync: 'ok' }));
     });
     doServidor.forEach((s, id) => { if (!vistos.has(id)) nova.push(Object.assign({}, s, { sync: 'ok' })); });
-    await gravar(nova);
+    if (JSON.stringify(nova) !== JSON.stringify(atual)) await gravar(nova);
     aoSincronizar();
-    return { enviados: enviar ? pend.length : 0 };
+  }
+  async function sincronizar({ enviar = true } = {}) {
+    const corpo = await prepararEnvio({ enviar });
+    let r;
+    try {
+      r = await Api.chamar('contasFixas', { contas: corpo }, { tempoMs: 30000 });
+    } catch (e) {
+      if (e && e.codigo === 'acao_desconhecida') return { antigo: true }; // servidor ainda na v18
+      throw e;
+    }
+    await aplicarResposta(r);
+    return { enviados: corpo.length };
   }
   async function pendentes() { return (await carregar()).filter(x => x.sync === 'pendente').length; }
   function invalidar() { guardadas = null; }
 
-  return { ehTela, ir, mostrar, render, previstos, lancar, pular, ativas, sincronizar, pendentes, invalidar, mesDe, icone, _editar: editar };
+  return { ehTela, ir, mostrar, render, previstos, lancar, pular, ativas, sincronizar, prepararEnvio, aplicarResposta, pendentes, invalidar, mesDe, icone, _editar: editar };
 })();

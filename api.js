@@ -3,7 +3,37 @@
 // =====================================================================
 // Versão do app (fica aqui, e não no config.js, para o config.js de quem já
 // instalou continuar valendo nas atualizações).
-const VERSAO_DO_APP = '26';
+const VERSAO_DO_APP = '27';
+
+// v27: os erros do próprio app (que a pessoa nem vê) ficam anotados neste celular, só os 10 últimos, e vão junto com o próximo
+// pedido do 🐞. Só o texto do erro e o lugar do código; nada do que a pessoa lançou.
+const ErrosApp = (() => {
+  const CHAVE = 'gastosErros';
+  function lista() { try { const l = JSON.parse(localStorage.getItem(CHAVE) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+  function limpar() { try { localStorage.removeItem(CHAVE); } catch (e) { /* segue */ } }
+  function anotar(onde, msg) {
+    try {
+      msg = String(msg || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+      if (!msg || /ResizeObserver|^Script error/.test(msg)) return; // avisos do navegador, sem importância
+      const l = lista();
+      const igual = l.find(x => x.msg === msg && x.onde === onde);
+      if (igual) { igual.em = Date.now(); igual.n = (igual.n || 1) + 1; } else l.push({ em: Date.now(), onde: String(onde || '').slice(0, 120), msg, v: VERSAO_DO_APP });
+      localStorage.setItem(CHAVE, JSON.stringify(l.slice(-10)));
+    } catch (e) { /* nunca atrapalha */ }
+  }
+  const lugar = (u, l, c) => String(u || '').split('/').pop().split('?')[0] + (l ? ':' + l + (c ? ':' + c : '') : '');
+  window.addEventListener('error', (e) => { if (e && e.message) anotar(lugar(e.filename, e.lineno, e.colno), e.message); });
+  window.addEventListener('unhandledrejection', (e) => {
+    const r = e && e.reason;
+    if (!r || (typeof Api !== 'undefined' && (r instanceof Api.ErroRede || r instanceof Api.ErroServidor)) || r.name === 'AbortError') return; // sem internet não é erro do app
+    const m = /([\w.-]+\.js)(?:\?[^:)]*)?:(\d+):(\d+)/.exec(String(r.stack || ''));
+    anotar(m ? m[1] + ':' + m[2] + ':' + m[3] : 'promessa', r.message || r);
+  });
+  document.addEventListener('securitypolicyviolation', (e) => { // algo que a proteção da página (index.html) barrou
+    if (!/^(chrome|moz|safari)?-?extension|^about/i.test(e.blockedURI || '')) anotar('protecao', (e.violatedDirective || '') + ' ' + String(e.blockedURI || '').slice(0, 120));
+  });
+  return { lista, limpar, anotar };
+})();
 
 const Api = (() => {
   class ErroRede extends Error {}
@@ -15,7 +45,8 @@ const Api = (() => {
   }
 
   // Erros que impedem qualquer sincronização (não adianta tentar o próximo item).
-  const ERROS_GERAIS = ['codigo_invalido', 'servidor_nao_configurado', 'sem_url', 'resposta_invalida', 'aparelho_invalido', 'sessao_invalida', 'conta_excluida'];
+  const ERROS_GERAIS = ['codigo_invalido', 'servidor_nao_configurado', 'sem_url', 'resposta_invalida', 'aparelho_invalido', 'sessao_invalida', 'conta_excluida',
+    'ocupado']; // v27: o servidor está ocupado (muita gente ao mesmo tempo ou limite do Google): tenta de novo mais tarde
 
   function urlConfigurada() {
     const u = (typeof CONFIG !== 'undefined' && CONFIG.URL_SERVIDOR) || '';

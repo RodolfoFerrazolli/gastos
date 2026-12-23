@@ -18,6 +18,9 @@
 const Sync = (() => {
   let rodando = false;
   let deNovo = null; // v17: pedido que chegou enquanto rodava
+  let esperarAte = 0;      // v27: o servidor está ocupado: a sincronização sozinha espera um pouco mais a cada vez
+  let vezesOcupado = 0;
+  let semPedidoUnico = ''; // v27: versão do servidor que ainda não conhece o pedido único (cai nos pedidos separados)
 
   // Campos que a pessoa edita no aparelho
   const CAMPOS_EDITAVEIS = ['dataHora', 'descricao', 'itens', 'valorTotal', 'categoria', 'meioPagamento', 'banco',
@@ -87,9 +90,42 @@ const Sync = (() => {
     });
   }
 
-  /** Quantos lançamentos (e veículos e gastos dos veículos) ainda têm algo para enviar (dados, exclusão ou arquivos). */
+  // ------------------------------------------------------------------
+  //  v27: o que o servidor não aceitou. Antes, o celular mandava de novo a cada minuto, para sempre, sem dizer nada.
+  //  Agora a espera cresce (1, 5, 15 minutos, 1 hora, 6 horas) e, depois de 3 recusas, a tela inicial mostra o que é e por quê.
+  // ------------------------------------------------------------------
+  const ESPERAS_RECUSA = [1, 5, 15, 60, 360].map(m => m * 60000);
+  const RECUSAS_PARA_AVISAR = 3;
+  function podeTentar(o, manual) {
+    const r = o && o.recusa;
+    return !r || manual || Date.now() - (r.em || 0) >= ESPERAS_RECUSA[Math.min(Math.max(r.n || 1, 1), ESPERAS_RECUSA.length) - 1];
+  }
+  async function anotarRecusa(loja, id, e) {
+    const o = await Banco.obter(loja, id);
+    if (!o) return;
+    o.recusa = { n: ((o.recusa && o.recusa.n) || 0) + 1, em: Date.now(), codigo: e.codigo || '', motivo: String(e.message || '').slice(0, 300) };
+    await Banco.gravar(loja, o);
+    if (o.recusa.n >= RECUSAS_PARA_AVISAR) await Banco.gravarConfig('temRecusados', true); // (a tela inicial só procura quando há algum)
+  }
+  /** O que está parado porque o servidor não aceita: [{ loja, id, motivo, codigo, n, obj }] (o mais antigo primeiro). */
+  async function recusados() {
+    if (!(await Banco.lerConfig('temRecusados', false))) return [];
+    const lista = [];
+    for (const loja of ['lancamentos', 'veiculos', 'registros', 'arquivos']) {
+      for (const o of await Banco.todos(loja)) {
+        if (!o.recusa || (o.recusa.n || 0) < RECUSAS_PARA_AVISAR) continue;
+        if (loja === 'arquivos' ? (o.enviado && !o.remover) : (o.sync !== 'pendente' && !o.excluirPendente)) continue; // já foi
+        lista.push({ loja, id: o.id, motivo: o.recusa.motivo, codigo: o.recusa.codigo, n: o.recusa.n, em: o.recusa.em, obj: o });
+      }
+    }
+    if (!lista.length) await Banco.apagar('config', 'temRecusados');
+    return lista.sort((a, b) => (a.em || 0) - (b.em || 0));
+  }
+
+  /** Quantos lançamentos (e veículos e gastos dos veículos) ainda têm algo para enviar (dados, exclusão ou arquivos).
+   *  tudo (v27): conta também localizações, contas fixas, Radar e eventos do histórico (para sair da conta sem perder nada). */
   async function pendentes(opcoes = {}) {
-    const { semLeitura = false } = opcoes; // v17: sem contar o abastecimento que só espera a leitura da IA (os dados já estão no servidor)
+    const { semLeitura = false, tudo = false } = opcoes; // v17: sem contar o abastecimento que só espera a leitura da IA (os dados já estão no servidor)
     const lancs = await Banco.todos('lancamentos');
     const arqs = await Banco.todos('arquivos');
     const veics = await Banco.todos('veiculos');
@@ -113,7 +149,14 @@ const Sync = (() => {
     ((await Banco.lerConfig('melhoriasPendentes', [])) || []).forEach(m => ids.add('melhoria:' + m.id));
     // alterações nos grupos esperando o envio (V9)
     const nGrupos = typeof Grupos !== 'undefined' ? await Grupos.pendentes() : 0;
-    return ids.size + nGrupos;
+    let extras = 0;
+    if (tudo) {
+      if (typeof Lugares !== 'undefined') extras += await Lugares.pendentes();
+      if (typeof ContasFixas !== 'undefined') extras += await ContasFixas.pendentes();
+      if (typeof Radar !== 'undefined') extras += await Radar.pendentes();
+      extras += ((await Banco.lerConfig('histEventos', [])) || []).length ? 1 : 0;
+    }
+    return ids.size + nGrupos + extras;
   }
 
   // v19: "mudou" = os campos que este celular mudou desde a última versão que veio do servidor (local.srv).
@@ -133,6 +176,16 @@ const Sync = (() => {
     CAMPOS_EDITAVEIS.forEach(k => { o[k] = l[k] === undefined ? null : l[k]; });
     const m = camposMudados(l, CAMPOS_EDITAVEIS);
     if (m) o.mudou = m;
+    if (l.recuperar) { // v27: o servidor voltou para uma cópia antiga: vai o lançamento inteiro, com o que só ele escreve
+      o.recuperar = true;
+      Object.assign(o, soDoServidor(l));
+    } else if ((l.versaoBase || 0) > 0) o.extras = soDoServidor(l); // (se o servidor perdeu este lançamento, ele volta completo)
+    return o;
+  }
+
+  function soDoServidor(l) {
+    const o = {};
+    CAMPOS_SERVIDOR.forEach(k => { if (l[k] !== undefined && l[k] !== null && l[k] !== '') o[k] = l[k]; });
     return o;
   }
 
@@ -175,12 +228,15 @@ const Sync = (() => {
     const aqui = new Set(locais.map(a => a.id));
     for (const a of lista) {
       if (!a || !a.id || aqui.has(a.id)) continue;
-      await Banco.gravar('arquivos', {
-        id: a.id, lancamentoId, tipo: a.tipo === 'audio' ? 'audio' : a.tipo === 'documento' ? 'documento' : 'foto', mime: a.mime || '', blob: null,
-        nome: a.nome || '', tamanho: a.tamanho || 0, // v18: PDF e XML do "Lançar por arquivo"
-        criadoEm: a.criadoEm || Date.now(), enviado: true, enviadoEm: a.criadoEm || Date.now(), doServidor: true
-      });
+      await Banco.gravar('arquivos', arquivoDoServidor(lancamentoId, a));
     }
+  }
+  function arquivoDoServidor(lancamentoId, a) {
+    return {
+      id: a.id, lancamentoId, tipo: a.tipo === 'audio' ? 'audio' : a.tipo === 'documento' ? 'documento' : 'foto', mime: a.mime || '', blob: null,
+      nome: a.nome || '', tamanho: a.tamanho || 0, // v18: PDF e XML do "Lançar por arquivo"
+      criadoEm: a.criadoEm || Date.now(), enviado: true, enviadoEm: a.criadoEm || Date.now(), doServidor: true
+    };
   }
 
   /** Resposta do servidor depois de enviar um lançamento. */
@@ -188,6 +244,7 @@ const Sync = (() => {
     const local = await Banco.obter('lancamentos', enviado.id);
     if (!local) return;
     if (s.excluido) { await apagarLocal(local.id); return; }
+    delete local.recusa; delete local.recuperar; // v27: chegou
     const editadoDuranteEnvio = local.alteradoEm !== enviado.alteradoEm;
     if (aviso === 'conflito') {
       // o servidor tinha uma alteração mais recente (administrador, IA ou outro celular)
@@ -218,6 +275,7 @@ const Sync = (() => {
       return 'novo';
     }
     if (s.excluido) { await apagarLocal(s.id); return 'excluido'; }
+    if (local.recuperar) return 'ok'; // v27: o daqui é mais novo que o da cópia restaurada (vai para o servidor antes)
     const antes = local.status;
     if (local.excluirPendente) {
       copiarCamposServidor(local, s);
@@ -252,6 +310,7 @@ const Sync = (() => {
     const o = { id: v.id, criadoEm: v.criadoEm, versaoBase: v.versaoBase || 0 };
     CAMPOS_VEICULO.forEach(k => { o[k] = v[k] === undefined ? null : v[k]; });
     if (!o.cor) delete o.cor; // veículo de antes da V5, ainda sem cor: o servidor guarda a que já tem
+    if (v.recuperar) o.recuperar = true; // v27
     return o;
   }
   function copiarVeiculo(local, s) {
@@ -263,6 +322,7 @@ const Sync = (() => {
     const local = await Banco.obter('veiculos', enviado.id);
     if (!local) return;
     if (aviso === 'excluido' || s.excluido) { await apagarVeiculoLocal(local.id); return; } // excluído em outro celular
+    delete local.recusa; delete local.recuperar; // v27: chegou
     const editadoDuranteEnvio = local.alteradoEm !== enviado.alteradoEm;
     if (aviso === 'conflito') {
       if (!editadoDuranteEnvio) { copiarVeiculo(local, s); local.sync = 'ok'; }
@@ -285,7 +345,7 @@ const Sync = (() => {
       return s.meu === false ? 'compartilhado' : 'novo';
     }
     if (s.excluido) { await apagarVeiculoLocal(s.id); return 'excluido'; }
-    if (local.excluirPendente) return 'ok';
+    if (local.excluirPendente || local.recuperar) return 'ok';
     if (local.sync === 'pendente') {
       const servidorMaisNovo = (s.versao || 0) > (local.versaoBase || 0) && (s.alteradoEm || 0) > (local.alteradoEm || 0);
       CAMPOS_VEICULO_SERVIDOR.forEach(k => { if (s[k] !== undefined) local[k] = s[k]; });
@@ -323,6 +383,7 @@ const Sync = (() => {
     CAMPOS_REGISTRO.forEach(k => { o[k] = r[k] === undefined ? null : r[k]; });
     const m = camposMudados(r, CAMPOS_REGISTRO); // v19
     if (m) o.mudou = m;
+    if (r.recuperar) o.recuperar = true; // v27
     return o;
   }
   function copiarCamposServidorRegistro(local, s) {
@@ -339,6 +400,7 @@ const Sync = (() => {
     const local = await Banco.obter('registros', enviado.id);
     if (!local) return;
     if (aviso === 'excluido' || s.excluido) { await apagarLocal(local.id, 'registros'); return; } // o veículo foi excluído
+    delete local.recusa; delete local.recuperar; // v27: chegou
     const editadoDuranteEnvio = local.alteradoEm !== enviado.alteradoEm;
     if (aviso === 'conflito') {
       if (!editadoDuranteEnvio) { copiarRegistro(local, s); local.sync = 'ok'; }
@@ -364,6 +426,7 @@ const Sync = (() => {
       return 'novo';
     }
     if (s.excluido) { await apagarLocal(s.id, 'registros'); return 'excluido'; }
+    if (local.recuperar) return 'ok'; // v27
     const antes = local.status;
     if (local.excluirPendente) {
       copiarCamposServidorRegistro(local, s);
@@ -711,13 +774,14 @@ const Sync = (() => {
     if (r.listas && r.listas.categorias && r.listas.categorias.length) await Banco.gravarConfig('listas', r.listas);
   }
 
-  /** Executa uma chamada de um item; erros só deste item não interrompem o resto. */
-  async function item(fn, resumo, ref) {
+  /** Executa uma chamada de um item; erros só deste item não interrompem o resto. dono (v27): { loja, id } de quem foi recusado. */
+  async function item(fn, resumo, ref, dono) {
     try {
       return await fn();
     } catch (e) {
       if (Api.eErroGeral(e)) throw e;
       resumo.erros.push(`${ref}: ${e.message}`);
+      if (dono) await anotarRecusa(dono[0], dono[1], e);
       return null;
     }
   }
@@ -739,6 +803,7 @@ const Sync = (() => {
     const tipo = conexao();
     if (tipo === 'offline') { avisar('offline', { manual }); return { ignorado: 'offline' }; }
     if (!manual && !somenteBaixar && !automatico(tipo)) { avisar('aguardando'); return { ignorado: 'sem_wifi' }; }
+    if (!manual && Date.now() < esperarAte) return { ignorado: 'ocupado' }; // v27
     const perfil = await Perfil.obter();
     if (!perfil || !perfil.token) return { ignorado: 'sem_sessao' };
     if (!Api.urlConfigurada()) {
@@ -755,14 +820,14 @@ const Sync = (() => {
     try {
       if (!somenteBaixar) {
         // 1) exclusões feitas no aparelho
-        for (const l of (await Banco.todos('lancamentos')).filter(x => x.excluirPendente)) {
-          const r = await item(() => Api.chamar('excluir', { id: l.id }), resumo, 'exclusão');
+        for (const l of (await Banco.todos('lancamentos')).filter(x => x.excluirPendente && podeTentar(x, manual))) {
+          const r = await item(() => Api.chamar('excluir', { id: l.id }), resumo, 'exclusão', ['lancamentos', l.id]);
           if (r) { await apagarLocal(l.id); resumo.enviados++; }
         }
 
         // 2) lançamentos novos ou alterados
         const paraEnviar = (await Banco.todos('lancamentos'))
-          .filter(x => x.sync === 'pendente' && !x.excluirPendente)
+          .filter(x => x.sync === 'pendente' && !x.excluirPendente && podeTentar(x, manual))
           .sort((a, b) => (a.criadoEm || 0) - (b.criadoEm || 0));
         for (const l of paraEnviar) {
           avisar('sincronizando', { manual, visivel, detalhe: 'Enviando lançamentos…' });
@@ -770,7 +835,7 @@ const Sync = (() => {
           if (!atual || atual.excluirPendente) continue;
           if (!atual.tentouEnviar) { atual.tentouEnviar = true; await Banco.gravar('lancamentos', atual); }
           const enviado = Object.assign({}, atual);
-          const r = await item(() => Api.chamar('salvar', { lancamento: paraServidor(enviado) }), resumo, 'lançamento');
+          const r = await item(() => Api.chamar('salvar', { lancamento: paraServidor(enviado) }), resumo, 'lançamento', ['lancamentos', l.id]);
           if (!r) continue;
           await aplicarRespostaEnvio(enviado, r.lancamento, r.aviso);
           resumo.enviados++;
@@ -781,14 +846,14 @@ const Sync = (() => {
         const pularIA = !manual && limiteEm && (Date.now() - limiteEm < 30 * 60 * 1000);
 
         // V1) veículos excluídos no aparelho (o servidor exclui os gastos deles junto)
-        for (const v of (await Banco.todos('veiculos')).filter(x => x.excluirPendente)) {
-          const r = await item(() => Api.chamar('excluirVeiculo', { id: v.id }), resumo, 'exclusão do veículo');
+        for (const v of (await Banco.todos('veiculos')).filter(x => x.excluirPendente && podeTentar(x, manual))) {
+          const r = await item(() => Api.chamar('excluirVeiculo', { id: v.id }), resumo, 'exclusão do veículo', ['veiculos', v.id]);
           if (r) { await apagarVeiculoLocal(v.id); resumo.enviados++; }
         }
 
         // V2) veículos novos ou alterados
         const veiculosParaEnviar = (await Banco.todos('veiculos'))
-          .filter(x => x.sync === 'pendente' && !x.excluirPendente)
+          .filter(x => x.sync === 'pendente' && !x.excluirPendente && podeTentar(x, manual))
           .sort((a, b) => (a.criadoEm || 0) - (b.criadoEm || 0));
         for (const v of veiculosParaEnviar) {
           avisar('sincronizando', { manual, visivel, detalhe: 'Enviando veículos…' });
@@ -796,15 +861,15 @@ const Sync = (() => {
           if (!atual || atual.excluirPendente) continue;
           if (!atual.tentouEnviar) { atual.tentouEnviar = true; await Banco.gravar('veiculos', atual); }
           const enviado = Object.assign({}, atual);
-          const r = await item(() => Api.chamar('salvarVeiculo', { veiculo: veiculoParaServidor(enviado) }), resumo, 'veículo');
+          const r = await item(() => Api.chamar('salvarVeiculo', { veiculo: veiculoParaServidor(enviado) }), resumo, 'veículo', ['veiculos', v.id]);
           if (!r) continue;
           await aplicarRespostaVeiculo(enviado, r.veiculo, r.aviso);
           resumo.enviados++;
         }
 
         // V3) gastos dos veículos excluídos no aparelho
-        for (const g of (await Banco.todos('registros')).filter(x => x.excluirPendente)) {
-          const r = await item(() => Api.chamar('excluirRegistro', { id: g.id }), resumo, 'exclusão do gasto do veículo');
+        for (const g of (await Banco.todos('registros')).filter(x => x.excluirPendente && podeTentar(x, manual))) {
+          const r = await item(() => Api.chamar('excluirRegistro', { id: g.id }), resumo, 'exclusão do gasto do veículo', ['registros', g.id]);
           if (r) { await apagarLocal(g.id, 'registros'); resumo.enviados++; }
         }
 
@@ -848,7 +913,7 @@ const Sync = (() => {
 
         // V6) gastos dos veículos novos ou alterados (depois que o veículo já está no servidor)
         const gastosParaEnviar = (await Banco.todos('registros'))
-          .filter(x => x.sync === 'pendente' && !x.excluirPendente)
+          .filter(x => x.sync === 'pendente' && !x.excluirPendente && podeTentar(x, manual))
           .sort((a, b) => (a.criadoEm || 0) - (b.criadoEm || 0));
         for (const g of gastosParaEnviar) {
           const v = await Banco.obter('veiculos', g.veiculoId);
@@ -858,7 +923,7 @@ const Sync = (() => {
           if (!atual || atual.excluirPendente) continue;
           if (!atual.tentouEnviar) { atual.tentouEnviar = true; await Banco.gravar('registros', atual); }
           const enviado = Object.assign({}, atual);
-          const r = await item(() => Api.chamar('salvarRegistro', { registro: registroParaServidor(enviado) }), resumo, 'gasto do veículo');
+          const r = await item(() => Api.chamar('salvarRegistro', { registro: registroParaServidor(enviado) }), resumo, 'gasto do veículo', ['registros', g.id]);
           if (!r) continue;
           await aplicarRespostaRegistro(enviado, r.registro, r.aviso);
           resumo.enviados++;
@@ -866,7 +931,7 @@ const Sync = (() => {
 
         // 3) fotos e áudios
         const arquivos = (await Banco.todos('arquivos'))
-          .filter(a => !a.enviado && !a.remover && a.blob)
+          .filter(a => !a.enviado && !a.remover && a.blob && podeTentar(a, manual))
           .sort((a, b) => (a.tipo === 'audio' ? 0 : 1) - (b.tipo === 'audio' ? 0 : 1) || (a.criadoEm || 0) - (b.criadoEm || 0));
         for (const a of arquivos) {
           // o arquivo é de um lançamento, de um gasto de veículo (V4) ou do próprio veículo (V10)
@@ -877,10 +942,12 @@ const Sync = (() => {
           const base64 = await blobParaBase64(a.blob);
           const r = await item(() => Api.chamar('arquivo', {
             arquivo: { id: a.id, lancamentoId: a.lancamentoId, tipo: a.tipo, mime: a.mime, base64, nome: a.nome || '' } // v18: o nome do arquivo (PDF)
-          }, { tempoMs: 180000 }), resumo, a.tipo);
+          }, { tempoMs: 180000 }), resumo, a.tipo, ['arquivos', a.id]);
           if (!r) continue;
+          if (r.apagado) { await Banco.apagar('arquivos', a.id); continue; } // v27: o lançamento foi apagado de vez no servidor
           const atual = await Banco.obter('arquivos', a.id);
           if (atual) {
+            delete atual.recusa;
             atual.enviado = true;
             atual.driveId = r.driveId;
             atual.enviadoEm = Date.now();
@@ -892,9 +959,9 @@ const Sync = (() => {
         }
 
         // 4) fotos removidas pela pessoa
-        for (const a of (await Banco.todos('arquivos')).filter(x => x.remover)) {
+        for (const a of (await Banco.todos('arquivos')).filter(x => x.remover && podeTentar(x, manual))) {
           if (a.enviado) {
-            const r = await item(() => Api.chamar('excluirArquivo', { arquivoId: a.id }), resumo, 'remoção de foto');
+            const r = await item(() => Api.chamar('excluirArquivo', { arquivoId: a.id }), resumo, 'remoção de foto', ['arquivos', a.id]);
             if (!r) continue;
           }
           await Banco.apagar('arquivos', a.id);
@@ -934,35 +1001,42 @@ const Sync = (() => {
         if (r.semRede && !r.enviados) resumo.erros.push('pedido de melhoria: sem conexão com o servidor');
       }
 
-      // G) grupos (V9): manda o que mudou e traz os grupos de que a conta participa (servidor antigo: fica guardado aqui)
-      if (typeof Grupos !== 'undefined') {
-        if (!somenteBaixar && (await Grupos.pendentes()) > 0) avisar('sincronizando', { manual, visivel, detalhe: 'Enviando os grupos…' });
-        const rg = await item(() => Grupos.sincronizar({ enviar: !somenteBaixar }), resumo, 'grupos');
-        if (rg && rg.recusados) resumo.gruposRecusados = rg.recusados;
-      }
-
-      // L) lugares (V12): o que a pessoa corrigiu (nome, ponto, favorito) vai e volta para os outros celulares da conta
-      if (typeof Lugares !== 'undefined') await item(() => Lugares.sincronizar({ enviar: !somenteBaixar }), resumo, 'lugares');
-      // R) Radar de Preços (V15): os itens que a pessoa juntou vão e voltam para os outros celulares da conta
-      if (typeof Radar !== 'undefined') await item(() => Radar.sincronizar({ enviar: !somenteBaixar }), resumo, 'radar');
-      // C) v20: contas fixas (aparecem no calendário) vão e voltam para os outros celulares da conta
-      if (typeof ContasFixas !== 'undefined') await item(() => ContasFixas.sincronizar({ enviar: !somenteBaixar }), resumo, 'contas fixas');
-      // H) v26: o que só o celular sabe (configurações, Limpar dados) vai para o Histórico da conta
-      if (typeof Historico !== 'undefined' && !somenteBaixar) await item(() => Historico.enviarEventos(), resumo, 'histórico');
-
-      // 6) novidades do servidor (histórico da conta, outros celulares, IA, administrador, endereços, listas)
+      // 6) o resto, num pedido só (v27; eram 5): grupos, localizações, Radar, contas fixas, eventos do histórico e as novidades da conta
       const desde = (await Banco.lerConfig('desde', 0)) || 0;
-      avisar('sincronizando', { manual, visivel, detalhe: desde ? 'Buscando novidades…' : 'Buscando seus lançamentos…' });
+      const enviar = !somenteBaixar;
+      if (enviar && typeof Grupos !== 'undefined' && (await Grupos.pendentes()) > 0) avisar('sincronizando', { manual, visivel, detalhe: 'Enviando os grupos…' });
+      else avisar('sincronizando', { manual, visivel, detalhe: desde ? 'Buscando novidades…' : 'Buscando seus lançamentos…' });
       // o endereço do app vai junto: o painel do organizador monta o link de convite com ele;
       // V5: os veículos que o celular já tem (o que for novo para ele, ex.: acabou de ser compartilhado, vem com todos os gastos)
       const conhecidos = (await Banco.todos('veiculos')).filter(v => v.versaoBase > 0).map(v => v.id);
       // V10: "pedidos": os pedidos do 🐞 desta conta que o organizador resolveu ou descartou
-      const r = await Api.chamar('atualizacoes', { desde, urlApp: location.origin + location.pathname, conhecidos, pedidos: true }, { tempoMs: 60000 });
+      const pedido = { desde, urlApp: location.origin + location.pathname, conhecidos, pedidos: true };
+      let r = await pedidoUnico(pedido, { manual, enviar, resumo });
+      if (!r) r = await pedidosSeparados(pedido, { enviar, resumo }); // o servidor ainda não foi atualizado
+      esperarAte = 0;
+      vezesOcupado = 0;
+      if (r.nadaNovo) { // nada mudou desde a última vez: nem precisou abrir a planilha
+        await Banco.gravarConfig('ultimaSync', Date.now());
+        await Banco.gravarConfig('ultimoErro', null);
+        avisar('concluido', { manual, visivel, resumo });
+        return resumo;
+      }
+      // v27: uma cópia de segurança foi restaurada no servidor: antes de receber qualquer coisa, este celular confere e manda o que falta lá
+      if (r.epocaNova !== undefined) {
+        await conferirComServidor(r.epocaNova);
+        deNovo = Object.assign({ silencioso: true }, deNovo || {}, { manual: manual || !!(deNovo && deNovo.manual), somenteBaixar: false });
+        avisar('concluido', { manual, visivel, resumo });
+        return resumo;
+      }
       await aplicarPerfilServidor(r);
       if (Array.isArray(r.pedidos) && window.App && App.receberPedidosRespondidos) {
         try { await App.receberPedidosRespondidos(r.pedidos); } catch (e) { /* não atrapalha a sincronização */ }
       }
+      await tirarApagados(r.apagados);
+      const novos = await gravarNovosEmBloco(r.lancamentos || []); // v27: celular novo: em blocos (era um por um)
+      resumo.novos += novos.size;
       for (const s of r.lancamentos || []) {
+        if (novos.has(s.id)) continue;
         const res = await aplicarDoServidor(s);
         if (res === 'interpretado') { resumo.interpretados++; if (s.origem === 'foto') resumo.notas++; }
         if (res === 'novo') resumo.novos++;
@@ -974,14 +1048,17 @@ const Sync = (() => {
       }
       await aplicarAcessiveis(r.acessiveis, resumo);
       const veiculosAqui = new Set((await Banco.todos('veiculos')).map(v => v.id));
-      for (const s of r.registros || []) {
-        if (!veiculosAqui.has(s.veiculoId)) continue; // gasto de um veículo que não está neste celular
+      const doCarro = (r.registros || []).filter(s => veiculosAqui.has(s.veiculoId)); // (gasto de um veículo que não está neste celular: fica fora)
+      const novosR = await gravarNovosEmBloco(doCarro, 'registros');
+      for (const s of doCarro) {
+        if (novosR.has(s.id)) continue;
         const res = await aplicarRegistroDoServidor(s);
         if (res === 'interpretado') resumo.veiculosLidos++;
       }
       // compartilhamentos (V5): com quem cada veículo da conta está compartilhado e os pendentes com ela
       if (r.compartilhamentos !== undefined) await Banco.gravarConfig('compartilhamentos', r.compartilhamentos || {});
       if (r.compartilhamentosPendentes !== undefined) await Banco.gravarConfig('compartilhamentosPendentes', r.compartilhamentosPendentes || []);
+      if (r.carimbo !== undefined) await Banco.gravarConfig('carimbo', r.carimbo || ''); // v27: "nada novo" da próxima vez (só depois de guardar tudo)
       await Banco.gravarConfig('desde', r.agora);
       await Banco.gravarConfig('ultimaSync', Date.now());
       await Banco.gravarConfig('ultimoErro', null);
@@ -1010,6 +1087,10 @@ const Sync = (() => {
         p.mensagemSessao = e.message;
         await Perfil.salvar(p);
       }
+      if (e && (e.codigo === 'ocupado' || e instanceof Api.ErroRede)) { // v27: 1, 2, 5 e depois 10 minutos (quem toca nas setas não espera)
+        vezesOcupado++;
+        if (e.codigo === 'ocupado') esperarAte = Date.now() + [1, 2, 5, 10][Math.min(vezesOcupado, 4) - 1] * 60000;
+      }
       await Banco.gravarConfig('ultimoErro', { quando: Date.now(), mensagem: e.message, codigo: e.codigo || '' });
       avisar(e instanceof Api.ErroRede ? 'falhou' : 'erro', { manual, visivel, mensagem: e.message, codigo: e.codigo || '' });
       return { erro: e.message, codigo: e.codigo || '' };
@@ -1017,6 +1098,154 @@ const Sync = (() => {
       rodando = false;
       if (deNovo) { const o = deNovo; deNovo = null; setTimeout(() => { sincronizar(o); }, 50); }
     }
+  }
+
+  // ------------------------------------------------------------------
+  //  v27: um pedido só, em vez de cinco (o servidor antigo não conhece: aí vai um de cada vez, como antes)
+  // ------------------------------------------------------------------
+  const PARTES = () => [
+    ['grupos', typeof Grupos !== 'undefined' ? Grupos : null, 'grupos'], ['lugares', typeof Lugares !== 'undefined' ? Lugares : null, 'lugares'],
+    ['radar', typeof Radar !== 'undefined' ? Radar : null, 'radar'], ['contasFixas', typeof ContasFixas !== 'undefined' ? ContasFixas : null, 'contas fixas'],
+    ['eventos', typeof Historico !== 'undefined' ? Historico : null, 'histórico']
+  ].filter(p => p[1]);
+  /** Devolve as novidades da conta (como a ação "atualizacoes"), { nadaNovo: true } ou null (servidor antigo). */
+  async function pedidoUnico(pedido, { manual, enviar, resumo }) {
+    const p = await Perfil.obter();
+    const versao = String((p && p.versaoServidor) || '');
+    if (semPedidoUnico && semPedidoUnico === versao) return null;
+    const corpo = Object.assign({ contaId: (p && p.contaId) || '' }, pedido);
+    const preparados = {};
+    let temEnvio = false;
+    for (const [nome, M] of PARTES()) {
+      if (nome === 'eventos' && !enviar) continue;
+      const x = await M.prepararEnvio({ enviar });
+      preparados[nome] = x;
+      corpo[nome] = nome === 'grupos' ? x.corpo : x;
+      if (nome === 'grupos' ? x.alts.length : x.length) temEnvio = true;
+    }
+    const carimbo = await Banco.lerConfig('carimbo', '');
+    // só pergunta se há novidade (o carimbo é o da última vez); quem toca nas setas recebe tudo de novo
+    if (carimbo && pedido.desde && !temEnvio && !manual) { corpo.carimbo = carimbo; corpo.soCarimbo = true; }
+    let r;
+    try {
+      r = await Api.chamar('sincronizar', corpo, { tempoMs: 90000 });
+    } catch (e) {
+      if (e instanceof Api.ErroServidor && e.codigo === 'acao_desconhecida') { semPedidoUnico = versao || '?'; return null; }
+      throw e;
+    }
+    if (r.nadaNovo) return r;
+    semPedidoUnico = '';
+    const at = r.atualizacoes || {};
+    if (at.ok !== false && await mudouEpoca(at)) return { epocaNova: at.epoca }; // (nada do que veio é aplicado agora)
+    for (const [nome, M, rotulo] of PARTES()) {
+      const x = r[nome];
+      if (!x || preparados[nome] === undefined) continue;
+      if (x.ok === false) { if (x.erro !== 'acao_desconhecida') resumo.erros.push(`${rotulo}: ${x.mensagem || x.erro}`); continue; }
+      const res = await item(() => M.aplicarResposta(x, preparados[nome]), resumo, rotulo);
+      if (nome === 'grupos' && res && res.recusados) resumo.gruposRecusados = res.recusados;
+    }
+    if (at.ok === false) throw new Api.ErroServidor(at.erro || 'erro', at.mensagem || 'Erro no servidor.');
+    return Object.assign(at, { carimbo: r.carimbo || '' });
+  }
+  async function pedidosSeparados(pedido, { enviar, resumo }) {
+    for (const [nome, M, rotulo] of PARTES()) {
+      if (nome === 'eventos') { if (enviar) await item(() => M.enviarEventos(), resumo, rotulo); continue; }
+      const res = await item(() => M.sincronizar({ enviar }), resumo, rotulo);
+      if (nome === 'grupos' && res && res.recusados) resumo.gruposRecusados = res.recusados;
+    }
+    return Object.assign(await Api.chamar('atualizacoes', pedido, { tempoMs: 60000 }), { carimbo: '' });
+  }
+
+  /** v27: celular novo (ou muitos lançamentos de uma vez): os que ainda não estão aqui são gravados em blocos. Devolve os ids gravados. */
+  async function gravarNovosEmBloco(lista, loja = 'lancamentos') {
+    const feitos = new Set();
+    if (lista.length < 30) return feitos;
+    const aqui = new Set((await Banco.todos(loja)).map(x => x.id));
+    const arqAqui = new Set((await Banco.todos('arquivos')).map(x => x.id));
+    let ops = [];
+    let ids = [];
+    const soltar = async () => { if (ops.length) await Banco.gravarJunto(ops); ids.forEach(i => feitos.add(i)); ops = []; ids = []; };
+    for (const s of lista) {
+      if (aqui.has(s.id) || s.excluido) continue; // o que já está aqui segue o caminho normal (junta com o que mudou neste celular)
+      const novo = { id: s.id, criadoEm: s.criadoEm || s.dataHora || Date.now(), sync: 'ok', tentouEnviar: true };
+      if (loja === 'registros') copiarRegistro(novo, s); else copiarDoServidor(novo, s);
+      ops.push([loja, novo]);
+      ids.push(s.id);
+      (Array.isArray(s.arquivos) ? s.arquivos : []).forEach((a) => {
+        if (!a || !a.id || arqAqui.has(a.id)) return;
+        arqAqui.add(a.id);
+        ops.push(['arquivos', arquivoDoServidor(s.id, a)]);
+      });
+      if (ops.length >= 400) await soltar();
+    }
+    await soltar();
+    return feitos;
+  }
+
+  /** v27: o que foi apagado de vez no servidor (30 dias nos Excluídos) sai daqui também (este celular ficou meses desligado). */
+  async function tirarApagados(ids) {
+    for (const id of Array.isArray(ids) ? ids : []) {
+      if (await Banco.obter('lancamentos', id)) await apagarLocal(id);
+      else if (await Banco.obter('registros', id)) await apagarLocal(id, 'registros');
+      else if (await Banco.obter('veiculos', id)) await apagarVeiculoLocal(id);
+    }
+  }
+
+  // ------------------------------------------------------------------
+  //  v27: o organizador restaurou uma cópia de segurança (a "época" do servidor mudou). O que foi lançado ou mudado depois da
+  //  cópia continua neste celular: ele pergunta ao servidor o que falta lá e manda de novo.
+  // ------------------------------------------------------------------
+  async function mudouEpoca(r) {
+    if (r.epoca === undefined) return false; // servidor antigo
+    const minha = await Banco.lerConfig('epoca', null);
+    if (minha === r.epoca) return false;
+    const desde = (await Banco.lerConfig('desde', 0)) || 0;
+    if (!desde || (minha === null && !r.epoca)) { await Banco.gravarConfig('epoca', r.epoca); return false; } // celular novo, ou nunca houve restauração
+    return true;
+  }
+  /** Marca o que falta no servidor para ir na próxima volta (e pede tudo de novo). */
+  async function conferirComServidor(epoca) {
+    const lancs = (await Banco.todos('lancamentos')).filter(l => (l.versaoBase || 0) > 0 && !l.excluirPendente);
+    const veics = (await Banco.todos('veiculos')).filter(v => (v.versaoBase || 0) > 0 && v.meu !== false && !v.excluirPendente);
+    const regs = (await Banco.todos('registros')).filter(g => (g.versaoBase || 0) > 0 && g.meu !== false && !g.excluirPendente);
+    const arqs = (await Banco.todos('arquivos')).filter(a => a.enviado && a.blob && !a.remover);
+    const r = await Api.chamar('conferirIds', { itens: {
+      lancamentos: lancs.map(l => [l.id, l.versaoBase]), veiculos: veics.map(v => [v.id, v.versaoBase]),
+      registros: regs.map(g => [g.id, g.versaoBase]), arquivos: arqs.map(a => a.id)
+    } }, { tempoMs: 120000 });
+    await tirarApagados(r.apagados);
+    const f = r.faltam || {};
+    const marcar = async (loja, ids) => {
+      const ops = [];
+      for (const id of ids || []) {
+        const o = await Banco.obter(loja, id);
+        if (!o) continue;
+        if (loja === 'arquivos') o.enviado = false;
+        else { o.recuperar = true; o.sync = 'pendente'; }
+        delete o.recusa;
+        ops.push([loja, o]);
+        if (ops.length >= 300) await Banco.gravarJunto(ops.splice(0));
+      }
+      if (ops.length) await Banco.gravarJunto(ops);
+    };
+    await marcar('lancamentos', f.lancamentos);
+    await marcar('veiculos', f.veiculos);
+    await marcar('registros', f.registros);
+    await marcar('arquivos', f.arquivos);
+    // listas da conta: vai tudo (o servidor fica com o mais novo de cada um)
+    const st = await Banco.lerConfig('grupos', null);
+    if (st && st.objetos && Object.keys(st.objetos).length) { st.recuperar = true; await Banco.gravarConfig('grupos', st); }
+    for (const chave of ['lugares', 'contasFixas']) {
+      const l = await Banco.lerConfig(chave, null);
+      if (Array.isArray(l) && l.length) await Banco.gravarConfig(chave, l.map(x => Object.assign({}, x, { sync: 'pendente' })));
+    }
+    const rd = await Banco.lerConfig('radar', null);
+    if (rd && Array.isArray(rd.itens) && rd.itens.length) await Banco.gravarConfig('radar', { itens: rd.itens.map(x => Object.assign({}, x, { sync: 'pendente' })) });
+    if (typeof Lugares !== 'undefined') Lugares.invalidar();
+    if (typeof ContasFixas !== 'undefined') ContasFixas.invalidar();
+    await Banco.gravarConfig('desde', 0);
+    await Banco.gravarConfig('carimbo', '');
+    await Banco.gravarConfig('epoca', epoca); // (por último: se parar no meio, confere de novo)
   }
 
   // ------------------------------------------------------------------
@@ -1032,13 +1261,13 @@ const Sync = (() => {
    * ou 'falhou' (o servidor não respondeu ou não aceitou algo).
    */
   async function enviarTudoAgora() {
-    if (!(await pendentes({ semLeitura: true }))) return 'ok';
+    if (!(await pendentes({ semLeitura: true, tudo: true }))) return 'ok';
     for (let tentativa = 0; tentativa < 2; tentativa++) {
       if (conexao() === 'offline') return 'offline';
       await esperarParar();
       await sincronizar({ manual: true, silencioso: true });
       await esperarParar();
-      if (!(await pendentes({ semLeitura: true }))) return 'ok';
+      if (!(await pendentes({ semLeitura: true, tudo: true }))) return 'ok';
     }
     return conexao() === 'offline' ? 'offline' : 'falhou';
   }
@@ -1084,7 +1313,14 @@ const Sync = (() => {
     for (const id of faltaVeic) { const v = await Banco.obter('veiculos', id); if (v) veics.push(v); }
     const st = (await Banco.lerConfig('grupos', null)) || {};
     const grupos = Object.values(st.objetos || {}).filter(o => o.pendente);
-    const n = lancs.length + veics.length + regs.length + arqs.length + grupos.length;
+    // v27: também o que a pessoa corrigiu nas localizações, contas fixas e Radar, os pedidos do 🐞 e os eventos do histórico (o que ela começou e não salvou já fica separado por conta)
+    const pend = async (chave) => { const l = await Banco.lerConfig(chave, null); return (Array.isArray(l) ? l : (l && l.itens) || []).filter(x => x && x.sync === 'pendente'); };
+    const lugares = await pend('lugares');
+    const contasFixas = await pend('contasFixas');
+    const radar = await pend('radar');
+    const melhorias = (await Banco.lerConfig('melhoriasPendentes', [])) || [];
+    const eventos = (await Banco.lerConfig('histEventos', [])) || [];
+    const n = lancs.length + veics.length + regs.length + arqs.length + grupos.length + lugares.length + contasFixas.length + radar.length + melhorias.length + eventos.length;
     if (!n) return 0;
     const chave = 'guardados:' + contaId;
     const antes = (await Banco.lerConfig(chave, null)) || {};
@@ -1092,7 +1328,9 @@ const Sync = (() => {
     await Banco.gravarConfig(chave, {
       quando: Date.now(),
       lancamentos: juntar(antes.lancamentos, lancs), veiculos: juntar(antes.veiculos, veics), registros: juntar(antes.registros, regs),
-      arquivos: juntar(antes.arquivos, arqs), grupos: juntar(antes.grupos, grupos)
+      arquivos: juntar(antes.arquivos, arqs), grupos: juntar(antes.grupos, grupos),
+      lugares: juntar(antes.lugares, lugares), contasFixas: juntar(antes.contasFixas, contasFixas), radar: juntar(antes.radar, radar),
+      melhorias: juntar(antes.melhorias, melhorias), eventos: (antes.eventos || []).concat(eventos).slice(-50)
     });
     return n;
   }
@@ -1113,8 +1351,26 @@ const Sync = (() => {
       g.grupos.forEach((o) => { const atual = st.objetos[o.id]; if (!atual || (atual.alteradoEm || 0) <= (o.alteradoEm || 0)) st.objetos[o.id] = o; });
       await Banco.gravarConfig('grupos', st);
     }
+    // v27: volta para a lista (o mais novo de cada um vale; o que falta vai na próxima sincronização)
+    const devolver = async (k, lista, embrulhar) => {
+      if (!(lista || []).length) return;
+      const l = await Banco.lerConfig(k, null);
+      const m = new Map((Array.isArray(l) ? l : (l && l.itens) || []).map(x => [x.id, x]));
+      lista.forEach((x) => { const a = m.get(x.id); if (!a || (a.alteradoEm || 0) <= (x.alteradoEm || 0)) m.set(x.id, x); });
+      await Banco.gravarConfig(k, embrulhar ? { itens: [...m.values()] } : [...m.values()]);
+    };
+    await devolver('lugares', g.lugares);
+    await devolver('contasFixas', g.contasFixas);
+    await devolver('radar', g.radar, true);
+    if (typeof Lugares !== 'undefined') Lugares.invalidar();
+    if (typeof ContasFixas !== 'undefined') ContasFixas.invalidar();
+    if ((g.melhorias || []).length) {
+      const m = (await Banco.lerConfig('melhoriasPendentes', [])) || [];
+      await Banco.gravarConfig('melhoriasPendentes', m.concat(g.melhorias.filter(x => !m.some(y => y.id === x.id))));
+    }
+    if ((g.eventos || []).length) await Banco.gravarConfig('histEventos', g.eventos.concat((await Banco.lerConfig('histEventos', [])) || []).slice(-50));
     await Banco.apagar('config', chave);
-    return ops.length + (g.grupos || []).length;
+    return ops.length + ['grupos', 'lugares', 'contasFixas', 'radar', 'melhorias', 'eventos'].reduce((s, k) => s + (g[k] || []).length, 0);
   }
 
   function primeiroNome(n) { return String(n || '').trim().split(/\s+/)[0]; }
@@ -1123,6 +1379,7 @@ const Sync = (() => {
     sincronizar, conexao, automatico, usaDadosMoveis, definirDadosMoveis, dadosMoveisPadrao, // v18
     pendentes, apagarLocal, apagarVeiculoLocal, estaRodando: () => rodando, calcularTerceiro,
     enviarTudoAgora, enviarVeiculo, guardarDaConta, restaurarDaConta, esperarParar, // v17: nada se perde
+    recusados, // v27: o que o servidor não aceitou (cartão na tela inicial)
     // usados pelo formulário do abastecimento ("Lançar por voz" e "Ler nota do posto" na hora)
     lerNotaPosto, blobParaBase64, avisosDaLeitura, lerAbastecimento, resumoDaLeitura, marcarLendo, concluirLeituraSalva,
     faltaNoAbastecimento, valoresNaoBatem // V11

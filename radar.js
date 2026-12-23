@@ -109,18 +109,15 @@ const Radar = (() => {
   }
   function tocar(x) { x.alteradoEm = Date.now(); x.sync = 'pendente'; }
 
-  async function sincronizar({ enviar = true } = {}) {
-    const lista = await carregar();
-    let pend = lista.filter(x => x.sync === 'pendente');
+  /** v27: o que falta enviar (vai junto com o resto, num pedido só). */
+  async function prepararEnvio({ enviar = true } = {}) {
+    if (!enviar) return [];
+    let pend = (await carregar()).filter(x => x.sync === 'pendente');
     // v25: o servidor antes da v24 trocaria o "esconder" por um "juntar": espera ele ser atualizado
     try { const pf = await Perfil.obter(); if (pf && pf.versaoServidor && Number(pf.versaoServidor) < 24) pend = pend.filter(x => x.tipo !== 'esconde'); } catch (e) { /* segue */ }
-    let r;
-    try {
-      r = await Api.chamar('radar', { itens: enviar ? pend.map(x => { const o = Object.assign({}, x); delete o.sync; return o; }) : [] }, { tempoMs: 30000 });
-    } catch (e) {
-      if (e && e.codigo === 'acao_desconhecida') return { antigo: true }; // servidor ainda na v14
-      throw e;
-    }
+    return pend.map(x => { const o = Object.assign({}, x); delete o.sync; return o; });
+  }
+  async function aplicarResposta(r) {
     const doServidor = new Map((r.itens || []).map(x => [x.id, x]));
     const atual = await carregar();
     const novo = [];
@@ -133,8 +130,19 @@ const Radar = (() => {
       novo.push(Object.assign({}, s, { sync: 'ok' }));
     });
     doServidor.forEach((s, id) => { if (!vistos.has(id)) novo.push(Object.assign({}, s, { sync: 'ok' })); });
-    await gravar(novo);
-    return { enviados: enviar ? pend.length : 0 };
+    if (JSON.stringify(novo) !== JSON.stringify(atual)) await gravar(novo);
+  }
+  async function sincronizar({ enviar = true } = {}) {
+    const corpo = await prepararEnvio({ enviar });
+    let r;
+    try {
+      r = await Api.chamar('radar', { itens: corpo }, { tempoMs: 30000 });
+    } catch (e) {
+      if (e && e.codigo === 'acao_desconhecida') return { antigo: true }; // servidor ainda na v14
+      throw e;
+    }
+    await aplicarResposta(r);
+    return { enviados: corpo.length };
   }
   async function pendentes() { return (await carregar()).filter(x => x.sync === 'pendente').length; }
 
@@ -191,6 +199,7 @@ const Radar = (() => {
         if (ehGenerico(chave(it.nome))) return; // v25
         const qtd = Number(it.qtd) > 0 ? Number(it.qtd) : 1;
         const valor = Number(it.valor);
+        if (valor < 0) return; // v27: desconto não é produto
         const unit = Number(it.unitario) > 0 ? Number(it.unitario) : (valor > 0 ? valor / qtd : 0);
         if (!(unit > 0)) return;
         compras.push({ nome: String(it.nome).trim(), k: chave(it.nome), quando, data: iso(quando), loja, qtd, unit: Math.round(unit * 100) / 100,
@@ -271,8 +280,20 @@ const Radar = (() => {
     });
     const lista = [];
     const gs = P.grupos;
+    // v27: a 1ª palavra (o tipo do produto) tem que bater: basta comparar os que começam com as mesmas 3 letras.
+    // O resultado é o mesmo; com muitos itens, fica umas 10 vezes mais rápido.
+    const baldes = new Map();
+    const inicio = gs.map((g, i) => {
+      const p = palavras(g.nomeK)[0];
+      if (!p) return '';
+      const k = p.slice(0, 3);
+      if (!baldes.has(k)) baldes.set(k, []);
+      baldes.get(k).push(i);
+      return k;
+    });
     for (let i = 0; i < gs.length; i++) {
-      for (let j = i + 1; j < gs.length; j++) {
+      for (const j of (inicio[i] ? baldes.get(inicio[i]) : [])) {
+        if (j <= i) continue;
         const s = parecido(gs[i], gs[j]);
         if (s >= minimo && !ehDif(gs[i], gs[j])) lista.push({ a: gs[i], b: gs[j], s });
       }
@@ -735,7 +756,7 @@ const Radar = (() => {
   ligar();
 
   return {
-    ehTela, ir, mostrar, podeSair, aoSincronizar, resumoInicio, sincronizar, pendentes,
+    ehTela, ir, mostrar, podeSair, aoSincronizar, resumoInicio, sincronizar, prepararEnvio, aplicarResposta, pendentes,
     abrir: () => ir('radar', {}),
     // usados nos testes
     _chave: chave, _tamanho: tamanho, _tipoLoja: tipoLoja, _generico: (n) => ehGenerico(chave(n)), _bonito: bonito, _parecido: (a, b) => parecido({ nomeK: chave(a) }, { nomeK: chave(b) }), _produtos: produtos, _pares: pares, _R: R

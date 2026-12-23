@@ -11,6 +11,38 @@
   <link rel="apple-touch-icon" href="icones/icone-192.png">
   <link rel="stylesheet" href="vendor/leaflet.css">
   <link rel="stylesheet" href="estilo.css">
+  <!-- v27: os arquivos do app (a mesma lista do fim da página), para o navegador buscar todos ao mesmo tempo. Têm de ficar antes da linha de proteção. -->
+  <link rel="preload" as="script" href="config.js">
+  <link rel="preload" as="script" href="trava.js">
+  <link rel="preload" as="script" href="banco.js">
+  <link rel="preload" as="script" href="rascunho.js">
+  <link rel="preload" as="script" href="api.js">
+  <link rel="preload" as="script" href="instalar.js">
+  <link rel="preload" as="script" href="gravador.js">
+  <link rel="preload" as="script" href="fotos.js">
+  <link rel="preload" as="script" href="qr.js">
+  <link rel="preload" as="script" href="camera.js">
+  <link rel="preload" as="script" href="recorte.js">
+  <link rel="preload" as="script" href="visor.js">
+  <link rel="preload" as="script" href="sincronizacao.js">
+  <link rel="preload" as="script" href="veiculos.js">
+  <link rel="preload" as="script" href="grupos.js">
+  <link rel="preload" as="script" href="relatorio.js">
+  <link rel="preload" as="script" href="pneus.js">
+  <link rel="preload" as="script" href="vendor/leaflet.js">
+  <link rel="preload" as="script" href="lugares.js">
+  <link rel="preload" as="script" href="radar.js">
+  <link rel="preload" as="script" href="contas-fixas.js">
+  <link rel="preload" as="script" href="calendario.js">
+  <link rel="preload" as="script" href="exportar.js">
+  <link rel="preload" as="script" href="relatorio-lanc.js">
+  <link rel="preload" as="script" href="pedidos-fundo.js">
+  <link rel="preload" as="script" href="melhorias.js">
+  <link rel="preload" as="script" href="video.js">
+  <link rel="preload" as="script" href="historico.js">
+  <link rel="preload" as="script" href="app.js">
+  <!-- v27: proteção: a página só roda o que é deste app e só fala com o servidor (Google) e com o mapa. Endereço novo na internet: acrescentar aqui. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self' data: blob: https://script.google.com https://script.googleusercontent.com https://nominatim.openstreetmap.org; media-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'self' data: blob:; manifest-src 'self'; object-src 'self' data: blob:; base-uri 'self'; form-action 'self'">
 </head>
 <body>
 
@@ -28,7 +60,7 @@
       <label for="bv-nome">Nome e sobrenome</label>
       <input id="bv-nome" autocomplete="username" autocapitalize="words" placeholder="Ex.: Maria Silva">
       <label for="bv-senha">Senha</label>
-      <input id="bv-senha" type="password" autocomplete="new-password" placeholder="Mínimo 4 dígitos ou letras">
+      <input id="bv-senha" type="password" autocomplete="new-password" placeholder="Mínimo 6 letras ou números">
       <div id="bv-bloco-confirma">
         <label for="bv-senha2">Repita a senha</label>
         <input id="bv-senha2" type="password" autocomplete="new-password">
@@ -79,7 +111,7 @@
         <label for="es-cod">Código recebido no WhatsApp</label>
         <input id="es-cod" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="6 números">
         <label for="es-senha">Senha nova</label>
-        <input id="es-senha" type="password" autocomplete="new-password" placeholder="Mínimo 4 dígitos ou letras">
+        <input id="es-senha" type="password" autocomplete="new-password" placeholder="Mínimo 6 letras ou números">
         <label for="es-senha2">Repita a senha nova</label>
         <input id="es-senha2" type="password" autocomplete="new-password">
         <label class="marcar"><input type="checkbox" id="es-mostrar"> Mostrar senha</label>
@@ -225,7 +257,7 @@
       <label for="f-desc">Descrição</label>
       <input id="f-desc" placeholder="Ex.: Almoço no restaurante" autocapitalize="sentences" maxlength="300">
 
-      <label>Itens <small>(opcional: quantidade × preço de cada = valor)</small></label>
+      <label>Itens <small>(opcional: quantidade × preço de cada = valor) · o “–” vira desconto</small></label>
       <div id="f-itens"></div>
       <button class="botao pequeno" id="f-add-item" type="button">+ Adicionar item</button>
 
@@ -254,7 +286,7 @@
       <input id="f-estab" placeholder="Ex.: Restaurante Monte Sinai">
       <div id="f-estab-nota" class="estab-nota oculto"></div>
       <!-- v21: a localização (tocar abre "Qual localização?") -->
-      <label for="f-local">Localização</label>
+      <div class="rot-local"><label for="f-local">Localização</label><span id="f-local-st" role="status"></span></div>
       <button type="button" class="campo-posto vazio" id="f-local"></button>
 
       <div class="arq-lista oculto" id="f-docs"></div>
