@@ -7,8 +7,8 @@
 //  Este arquivo roda na página e no service worker (sw.js).
 // =====================================================================
 const PedidosFundo = (() => {
-  const NOME_BANCO = 'controle-gastos';
-  const TRAVA = 'gastos-envio-pedidos'; // o app do administrador usa outro nome
+  const NOME_BANCO = Base.banco;
+  const TRAVA = Base.trava; // o app do administrador usa outro nome
   const ETIQUETA = 'gastos-enviar-pedidos';
 
   /** Abre o banco do app sem mudar a versão dele (quem cria as tabelas é o app). */
@@ -54,11 +54,6 @@ const PedidosFundo = (() => {
     return btoa(s);
   }
 
-  function urlDoServidor() {
-    const u = (typeof CONFIG !== 'undefined' && CONFIG.URL_SERVIDOR) || '';
-    return (/^https:\/\//.test(u) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(u)) ? u : '';
-  }
-
   /** 'ok', 'rede' (sem internet ou servidor fora do ar) ou 'erro' (o servidor recusou). */
   async function enviarUm(m, perfil, url) {
     const dados = {
@@ -73,7 +68,7 @@ const PedidosFundo = (() => {
       for (const f of m.fotos.slice(0, 5)) dados.fotos.push({ mime: f.type || 'image/jpeg', base64: await base64(f) });
     }
     const corpo = Object.assign({ acao: 'enviarMelhoria', codigo: perfil.codigo, aparelhoId: perfil.aparelhoId, versaoApp: m.versaoApp || '' },
-      perfil.token ? { token: perfil.token } : {}, { melhoria: dados });
+      Base.teste ? { teste: Base.teste } : {}, perfil.token ? { token: perfil.token } : {}, { melhoria: dados });
     let texto;
     try {
       const controle = new AbortController();
@@ -90,6 +85,7 @@ const PedidosFundo = (() => {
     let j = null;
     try { j = JSON.parse(texto); } catch (e) { return { r: 'rede' }; }
     if (j && j.ok) return { r: 'ok', numero: j.numero };
+    if (!j || typeof j.ok !== 'boolean') return { r: 'rede' }; // VX1: não foi o nosso servidor que respondeu (ele está voltando): tenta depois
     return { r: 'erro', codigo: (j && j.erro) || '', mensagem: (j && j.mensagem) || '' };
   }
 
@@ -98,7 +94,7 @@ const PedidosFundo = (() => {
     if (!db) return { enviados: 0, restantes: 0, semRede: false };
     try {
       const perfil = await lerConfig(db, 'perfil', null);
-      const url = urlDoServidor();
+      const url = Base.servidor();
       const lista = (await lerConfig(db, 'melhoriasPendentes', [])) || [];
       if (!lista.length || !perfil || !perfil.token || !url) return { enviados: 0, restantes: lista.length, semRede: false };
       let enviados = 0;

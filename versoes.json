@@ -1,0 +1,19 @@
+{
+  "ultima": "27.1",
+  "versoes": [
+    {
+      "v": "27.1",
+      "nome": "v27.1"
+    }
+  ],
+  "casca": {
+    "index.html": "1dd9a501fdf7b2a5ba7a4e6b413a3e04f06fbaf3c8ea6d9a7aa855fc1f934ca4",
+    "abrir.js": "e2ca4d16b2a54699f886b9c4ba50892bc74e7262498fe860bb5e65566f350938",
+    "base.js": "35393f0b31d6b0a94f20505fd84651f3eced72068b11a05cab02d38f0d8d3bee",
+    "versoes.js": "85dfd481cccb6da9ee10d82e1656b79e73b86a5ef3d65774c09da5f5b40f3852",
+    "manifest.webmanifest": "b04fa07d48e70973629d4c956445633efc6cf7ef8c42e2ba90900fce5c6dcedd",
+    "icones/icone-192.png": "a1151a36515b444bd60fce1faa092d9add514da5a16d91d2689aba0addd40b6c",
+    "icones/icone-512.png": "2d130e202b659c12df54479e5103eaa31ea86fd0c249a16530aa6ba1b3c98983",
+    "icones/icone-maskable-512.png": "1bfce20b0dc6f0290c8b0f7c2f5a844d5473143755b9b7f94d61cf7334255f12"
+  }
+}

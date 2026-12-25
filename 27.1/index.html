@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1d3a5c">
+  <meta name="description" content="Lançamento de gastos de viagem do grupo">
+  <title>Controle de Gastos</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icones/icone-192.png">
+  <link rel="apple-touch-icon" href="icones/icone-192.png">
+  <link rel="stylesheet" href="vendor/leaflet.css">
+  <link rel="stylesheet" href="estilo.css">
+  <!-- v27: os arquivos do app (a mesma lista do fim da página), para o navegador buscar todos ao mesmo tempo. Têm de ficar antes da linha de proteção. -->
+  <link rel="preload" as="script" href="config.js">
+  <link rel="preload" as="script" href="base.js">
+  <link rel="preload" as="script" href="versoes.js">
+  <link rel="preload" as="script" href="trava.js">
+  <link rel="preload" as="script" href="banco.js">
+  <link rel="preload" as="script" href="rascunho.js">
+  <link rel="preload" as="script" href="api.js">
+  <link rel="preload" as="script" href="instalar.js">
+  <link rel="preload" as="script" href="gravador.js">
+  <link rel="preload" as="script" href="fotos.js">
+  <link rel="preload" as="script" href="qr.js">
+  <link rel="preload" as="script" href="permissoes.js">
+  <link rel="preload" as="script" href="camera.js">
+  <link rel="preload" as="script" href="recorte.js">
+  <link rel="preload" as="script" href="visor.js">
+  <link rel="preload" as="script" href="sincronizacao.js">
+  <link rel="preload" as="script" href="veiculos.js">
+  <link rel="preload" as="script" href="grupos.js">
+  <link rel="preload" as="script" href="relatorio.js">
+  <link rel="preload" as="script" href="pneus.js">
+  <link rel="preload" as="script" href="vendor/leaflet.js">
+  <link rel="preload" as="script" href="lugares.js">
+  <link rel="preload" as="script" href="radar.js">
+  <link rel="preload" as="script" href="contas-fixas.js">
+  <link rel="preload" as="script" href="calendario.js">
+  <link rel="preload" as="script" href="exportar.js">
+  <link rel="preload" as="script" href="relatorio-lanc.js">
+  <link rel="preload" as="script" href="pedidos-fundo.js">
+  <link rel="preload" as="script" href="melhorias.js">
+  <link rel="preload" as="script" href="video.js">
+  <link rel="preload" as="script" href="historico.js">
+  <link rel="preload" as="script" href="mudanca.js">
+  <link rel="preload" as="script" href="app.js">
+  <!-- v27: proteção: a página só roda o que é deste app e só fala com o servidor (Supabase; o do Google é o de antes) e com o mapa. Endereço novo na internet: acrescentar aqui. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self' data: blob: https://*.supabase.co https://script.google.com https://script.googleusercontent.com https://nominatim.openstreetmap.org; media-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'self' data: blob:; manifest-src 'self'; object-src 'self' data: blob:; base-uri 'self'; form-action 'self'">
+</head>
+<body>
+
+  <!-- ============ CONTA: criar ou entrar ============ -->
+  <section id="tela-boas-vindas" class="tela oculto">
+    <div class="boas-vindas">
+      <div id="bv-chrome"></div>
+      <img src="icones/icone-192.png" alt="" class="logo">
+      <h1>Controle de Gastos</h1>
+      <!-- VX2.3: quem chega sem saber o que é lê aqui -->
+      <p id="bv-sobre" class="sobre-app">App particular de um grupo de viagem, para anotar e dividir os gastos. Só entra quem recebeu o convite. <a id="bv-sobre-link" href="../" target="_blank" rel="noopener">Sobre este app</a></p>
+      <p id="bv-teste" class="aviso-teste oculto"></p>
+      <p id="bv-intro">Crie sua conta ou entre, se você já tem uma.</p>
+      <div class="abas-conta" role="tablist">
+        <button id="bv-aba-criar" class="ativa" type="button" role="tab">Criar conta</button>
+        <button id="bv-aba-entrar" type="button" role="tab">Já tenho conta</button>
+      </div>
+      <label for="bv-nome" id="bv-rot-nome">Nome e sobrenome</label>
+      <input id="bv-nome" autocomplete="name" autocapitalize="words" placeholder="Ex.: Maria Silva">
+      <small class="dica oculto" id="bv-dica-nome">Se a sua conta ainda não tem e-mail, escreva o seu nome e sobrenome.</small>
+      <label for="bv-senha">Senha</label>
+      <input id="bv-senha" type="password" autocomplete="new-password" placeholder="Mínimo 6 letras ou números">
+      <div id="bv-bloco-confirma">
+        <label for="bv-senha2">Repita a senha</label>
+        <input id="bv-senha2" type="password" autocomplete="new-password">
+      </div>
+      <label class="marcar"><input type="checkbox" id="bv-mostrar"> Mostrar senha</label>
+      <div id="bv-bloco-zap">
+        <label for="bv-zap">WhatsApp com DDD</label>
+        <input id="bv-zap" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="(83) 99999-8888">
+        <small class="dica">Usado só se você esquecer a senha: o organizador manda um código para ele.</small>
+      </div>
+      <div id="bv-bloco-email">
+        <label for="bv-email">E-mail</label>
+        <input id="bv-email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="nome@gmail.com">
+        <small class="dica">É com ele que você entra no app. Cada e-mail só pode estar em uma conta.</small>
+      </div>
+      <div id="bv-bloco-codigo" class="oculto">
+        <label for="bv-codigo">Código do grupo</label>
+        <input id="bv-codigo" autocomplete="off" autocapitalize="off" placeholder="Peça ao organizador">
+        <small class="dica">Ele vem no link do app que o organizador mandou.</small>
+      </div>
+      <button id="bv-comecar" class="botao primario grande">Criar conta</button>
+      <p id="bv-erro" class="erro"></p>
+      <p class="dica" id="bv-dica">Guarde o e-mail e a senha: com eles você entra na sua conta em qualquer celular.</p>
+      <button id="bv-esqueci" class="link-botao oculto" type="button">Esqueci minha senha</button>
+    </div>
+  </section>
+
+  <!-- ============ v28: A MUDANÇA PARA O APP NOVO (mudanca.js) ============ -->
+  <section id="tela-mudanca" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="mud-voltar" aria-label="Voltar">←</button>
+      <div class="topo-titulo">Passar para o app novo</div>
+      <span></span>
+    </header>
+    <div class="conteudo" id="mud-corpo"></div>
+  </section>
+  <section id="tela-antigo" class="tela oculto">
+    <div class="boas-vindas mud-tela"><img src="icones/icone-192.png" alt="" class="logo apagado"><div id="ant-corpo"></div></div>
+  </section>
+  <section id="tela-chegada" class="tela oculto">
+    <div class="boas-vindas mud-tela"><img src="icones/icone-192.png" alt="" class="logo"><div id="che-corpo"></div></div>
+  </section>
+
+  <!-- ============ ESQUECI MINHA SENHA ============ -->
+  <section id="tela-senha" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="es-voltar" aria-label="Voltar">←</button>
+      <div class="topo-titulo">Esqueci minha senha</div>
+      <span></span>
+    </header>
+    <div class="conteudo">
+      <div id="es-passo1">
+        <p class="dica-grande">Digite o e-mail da sua conta e toque em <b>Pedir código</b>. O organizador vai mandar um código de 6 números para o seu WhatsApp.</p>
+        <label for="es-nome">E-mail</label>
+        <input id="es-nome" inputmode="email" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="nome@gmail.com">
+        <small class="dica">Se a sua conta ainda não tem e-mail, escreva o seu nome e sobrenome.</small>
+        <div id="es-bloco-grupo" class="oculto">
+          <label for="es-grupo">Código do grupo</label>
+          <input id="es-grupo" autocomplete="off" autocapitalize="off" placeholder="Peça ao organizador">
+        </div>
+        <button id="es-pedir" class="botao primario grande">Pedir código</button>
+      </div>
+      <div id="es-passo2" class="oculto">
+        <div class="caixa-ia" id="es-info"></div>
+        <label for="es-cod">Código recebido no WhatsApp</label>
+        <input id="es-cod" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="6 números">
+        <label for="es-senha">Senha nova</label>
+        <input id="es-senha" type="password" autocomplete="new-password" placeholder="Mínimo 6 letras ou números">
+        <label for="es-senha2">Repita a senha nova</label>
+        <input id="es-senha2" type="password" autocomplete="new-password">
+        <label class="marcar"><input type="checkbox" id="es-mostrar"> Mostrar senha</label>
+        <button id="es-trocar" class="botao primario grande">Trocar a senha e entrar</button>
+        <button id="es-pedir-de-novo" class="link-botao" type="button">Pedir o código de novo</button>
+      </div>
+      <p id="es-erro" class="erro"></p>
+      <div id="es-org"></div>
+    </div>
+  </section>
+
+  <!-- ============ CADASTRO DO WHATSAPP (contas antigas) ============ -->
+  <section id="tela-whatsapp" class="tela oculto">
+    <div class="boas-vindas">
+      <img src="icones/icone-192.png" alt="" class="logo">
+      <h1>Seu WhatsApp</h1>
+      <p>Cadastre o número do seu WhatsApp. Ele é usado se você esquecer a senha: o organizador manda um código para ele.</p>
+      <label for="zap-numero">WhatsApp com DDD</label>
+      <input id="zap-numero" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="(83) 99999-8888">
+      <button id="zap-salvar" class="botao primario grande">Salvar</button>
+      <p id="zap-erro" class="erro"></p>
+    </div>
+  </section>
+
+  <!-- ============ INÍCIO ============ -->
+  <section id="tela-inicio" class="tela oculto">
+    <header class="topo">
+      <div class="topo-textos">
+        <div class="topo-titulo">Controle de Gastos <span class="versao" id="ini-versao"></span></div>
+        <div class="topo-sub" id="ini-nome"></div>
+      </div>
+      <div class="topo-acoes">
+        <div class="sync-wrap">
+          <button id="btn-sync" class="botao-icone sync neutro" aria-label="Sincronizar" title="Sincronizar">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="currentColor" d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/>
+            </svg>
+            <span id="sync-contador" class="sync-contador oculto"></span>
+          </button>
+          <span id="sync-rotulo" class="sync-rotulo oculto" role="status" aria-live="polite"></span>
+        </div>
+        <button id="ini-config" class="botao-icone" aria-label="Configurações" title="Configurações">⚙️</button>
+      </div>
+    </header>
+
+    <div id="alertas"></div>
+
+    <!-- V7: Hoje e Total, o cartão dos lançamentos e o cartão dos veículos.
+         V10: o cartão Lançamentos mostra o total do mês e o último; para lançar, o "+" da tela Lançamentos. -->
+    <div class="numeros" id="ini-numeros"></div>
+    <div class="bloco-ini" id="btn-lancamentos" role="button" tabindex="0">
+      <div class="bloco-topo"><div><div class="bloco-titulo">🧾 Lançamentos</div><div class="bloco-sub ini-resumo" id="ini-ultimo"></div></div><span class="seta" aria-hidden="true">›</span></div>
+    </div>
+    <div class="bloco-ini" id="btn-veiculos" role="button" tabindex="0">
+      <div class="bloco-topo"><div><div class="bloco-titulo">🚗 Veículos</div><div class="bloco-sub" id="ini-veiculos"></div></div><span class="seta" aria-hidden="true">›</span></div>
+    </div>
+    <!-- V9: grupos (despesas divididas) -->
+    <div class="bloco-ini oculto" id="btn-grupos" role="button" tabindex="0">
+      <div class="bloco-topo"><div><div class="bloco-titulo">👥 Grupos</div><div class="bloco-sub" id="ini-grupos"></div></div><span class="seta" aria-hidden="true">›</span></div>
+    </div>
+    <div class="bloco-ini" id="btn-radar" role="button" tabindex="0">
+      <div class="bloco-topo"><div><div class="bloco-titulo">📡 Radar de Preços</div><div class="bloco-sub" id="ini-radar"></div></div><span class="seta" aria-hidden="true">›</span></div>
+    </div>
+    <div class="espaco-fim"></div>
+  </section>
+
+  <!-- ============ LANÇAMENTOS (V7; V10: o "Extrato" e o "+" para lançar) ============ -->
+  <section id="tela-lancamentos" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="lc-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">Lançamentos</div><div class="topo-sub">Histórico de todos os gastos</div></div>
+      <span></span>
+    </header>
+    <div id="lc-grupos" class="lc-grupos"></div>
+    <div class="totais" id="totais"></div>
+    <div class="extrato-titulo ext-linha"><span>Extrato</span><span class="ext-filtros" id="ext-filtros"></span></div>
+    <div class="vis-tog" id="ext-vista" role="group" aria-label="Ver em lista ou em calendário">
+      <button type="button" data-vista="lista" class="on" aria-pressed="true">☰ Lista</button><button type="button" data-vista="cal" aria-pressed="false">📅 Calendário</button>
+    </div>
+    <div id="ext-aviso"></div>
+    <div id="ext-buscando"></div>
+    <div id="ext-achou" class="ext-achou"></div>
+    <div id="cal" class="cal com-fab oculto"></div>
+    <div id="lista" class="com-fab"></div>
+    <button id="lc-mais" class="fab" type="button" aria-label="Lançar" title="Lançar"><span aria-hidden="true">+</span></button>
+  </section>
+
+  <!-- ============ RADAR DE PREÇOS (V15) ============ -->
+  <section id="tela-radar" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="rdr-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">📡 Radar de Preços</div><div class="topo-sub">onde você pagou menos</div></div>
+      <span></span>
+    </header>
+    <div class="rd-busca"><input id="rdr-busca" type="search" placeholder="🔎 Buscar um item (ex.: arroz)" autocomplete="off"><button class="bt-filtro" type="button" id="rdr-periodo">📅 Tudo ▾</button></div>
+    <div class="abas-rel rd-abas" id="rdr-abas"><button type="button" data-rd-aba="produtos" class="ativa">🛒 Produtos</button><button type="button" data-rd-aba="combustivel">⛽ Combustível</button></div>
+    <div id="rdr-corpo"></div>
+    <div class="espaco-fim"></div>
+  </section>
+  <section id="tela-radar-item" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="rdi-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo" id="rdi-titulo">Item</div><div class="topo-sub" id="rdi-sub"></div></div>
+      <span></span>
+    </header>
+    <div id="rdi-corpo"></div>
+    <div class="espaco-fim"></div>
+  </section>
+  <section id="tela-radar-parecidos" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="rdp-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">Itens parecidos</div><div class="topo-sub">confira e junte com um toque</div></div>
+      <span></span>
+    </header>
+    <div id="rdp-corpo"></div>
+    <div class="espaco-fim"></div>
+  </section>
+
+  <!-- ============ VER (V10): lançamento, gasto do veículo ou despesa do grupo, só para olhar; o lápis edita ============ -->
+  <section id="tela-ver" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="ver-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo" id="ver-titulo">Lançamento</div><div class="topo-sub" id="ver-sub"></div></div>
+      <div class="topo-acoes"><button class="botao-icone" id="ver-editar" type="button" aria-label="Editar" title="Editar">✏️</button></div>
+    </header>
+    <div id="ver-corpo"></div>
+  </section>
+
+  <!-- ============ FORMULÁRIO (novo, editar, revisar) ============ -->
+  <section id="tela-form" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="form-voltar" aria-label="Voltar">←</button>
+      <div class="topo-titulo" id="form-titulo">Novo lançamento</div>
+      <span></span>
+    </header>
+    <div class="conteudo">
+      <div id="form-ia"></div>
+      <div class="dia-aviso oculto" id="f-dia-aviso"></div>
+
+      <label for="f-data">Data e hora</label>
+      <div class="campo-data"><input type="datetime-local" id="f-data"><span class="data-txt" id="f-data-txt" aria-hidden="true"></span></div>
+
+      <label for="f-desc">Descrição</label>
+      <input id="f-desc" placeholder="Ex.: Almoço no restaurante" autocapitalize="sentences" maxlength="300">
+
+      <label>Itens <small>(opcional: quantidade × preço de cada = valor) · o “–” vira desconto</small></label>
+      <div id="f-itens"></div>
+      <button class="botao pequeno" id="f-add-item" type="button">+ Adicionar item</button>
+
+      <label for="f-valor">Valor total (R$)</label>
+      <input id="f-valor" inputmode="decimal" data-num="2" placeholder="0,00">
+      <small class="dica" id="f-soma"></small>
+
+      <label for="f-cat">Categoria</label>
+      <select id="f-cat"></select>
+
+      <label for="f-meio">Meio de pagamento</label>
+      <select id="f-meio"></select>
+
+      <div class="duas-colunas">
+        <div>
+          <label for="f-banco">Banco/conta <small>(opcional)</small></label>
+          <input id="f-banco" placeholder="Ex.: Nubank">
+        </div>
+        <div>
+          <label for="f-titular">Titular <small>(opcional)</small></label>
+          <input id="f-titular" placeholder="Ex.: João" autocapitalize="words">
+        </div>
+      </div>
+
+      <label for="f-estab">Estabelecimento <small>(opcional)</small></label>
+      <input id="f-estab" placeholder="Ex.: Restaurante Monte Sinai">
+      <div id="f-estab-nota" class="estab-nota oculto"></div>
+      <!-- v21: a localização (tocar abre "Qual localização?") -->
+      <div class="rot-local"><label for="f-local">Localização</label><span id="f-local-st" role="status"></span></div>
+      <button type="button" class="campo-posto vazio" id="f-local"></button>
+
+      <div class="arq-lista oculto" id="f-docs"></div>
+      <label>Fotos da nota ou comprovante</label>
+      <div class="fotos" id="f-fotos"></div>
+      <div class="linha-botoes botoes-foto">
+        <button class="botao pequeno" type="button" id="f-camera">📷 Tirar foto</button>
+        <label class="botao pequeno arquivo">🖼️ Galeria<input type="file" accept="image/*" multiple id="f-galeria"></label>
+      </div>
+
+      <div class="rodape-form">
+        <button class="botao primario grande" id="form-salvar">Salvar</button>
+        <button class="botao perigo" id="form-excluir">Excluir lançamento</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ GRAVAÇÃO DE VOZ ============ -->
+  <section id="tela-voz" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="voz-voltar" aria-label="Voltar">←</button>
+      <div class="topo-titulo">Lançar por voz</div>
+      <span></span>
+    </header>
+    <div class="conteudo centro">
+      <p class="dica-voz">Fale o que comprou, o valor e como pagou.<br><i>Ex.: “Almocei no restaurante Monte Sinai, o prato ficou R$ 45 e tomei uma coca que custou R$ 10, paguei no meu cartão da Nubank.”</i></p>
+      <button id="voz-mic" class="mic" aria-label="Gravar">🎤</button>
+      <div id="voz-tempo" class="voz-tempo">Toque para gravar</div>
+      <div id="voz-previa" class="oculto">
+        <div class="audios" id="voz-audios"></div>
+        <div class="grav-mais"><button class="botao pequeno destaque" type="button" id="voz-mais">➕ Gravar mais</button></div>
+      </div>
+
+      <label>Fotos da nota ou comprovante <small>(opcional)</small></label>
+      <div class="fotos" id="voz-fotos"></div>
+      <div class="ia-junta oculto" id="voz-junta"></div>
+      <div class="linha-botoes botoes-foto">
+        <button class="botao pequeno" type="button" id="voz-camera">📷 Tirar foto</button>
+        <label class="botao pequeno arquivo">🖼️ Galeria<input type="file" accept="image/*" multiple id="voz-galeria"></label>
+      </div>
+
+      <button class="botao primario grande" id="voz-salvar" disabled>Salvar</button>
+    </div>
+  </section>
+
+  <!-- ============ LANÇAR POR FOTO (nota fiscal) ============ -->
+  <section id="tela-foto" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="foto-voltar" aria-label="Voltar">←</button>
+      <div class="topo-titulo">Lançar por foto</div>
+      <span></span>
+    </header>
+    <div class="conteudo">
+      <p class="dica-foto">Tire a foto da nota fiscal ou do cupom. O app lê os itens, os valores, o local, a data e a hora.<br>
+        <b>Mais de uma nota, nota comprida ou o comprovante junto?</b> Tire uma foto de cada: tudo vira <b>um lançamento só</b>.</p>
+      <div class="fotos fotos-nota" id="foto-lista"></div>
+      <div id="foto-qr" class="foto-qr"></div>
+      <div class="ia-junta oculto" id="foto-junta"></div>
+      <div class="linha-botoes botoes-foto grandes">
+        <button class="botao" type="button" id="foto-camera"><span class="icone-grande" aria-hidden="true">📷</span><span id="foto-camera-texto">Tirar foto</span></button>
+        <label class="botao arquivo"><span class="icone-grande" aria-hidden="true">🖼️</span>Galeria<input type="file" accept="image/*" multiple id="foto-galeria"></label>
+      </div>
+      <button class="botao primario grande" id="foto-salvar" disabled>Salvar</button>
+    </div>
+  </section>
+
+  <!-- v18: Lançar por arquivo (PDF, fotos ou o XML da nota fiscal) -->
+  <section id="tela-arquivo" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="arq-voltar" aria-label="Voltar">←</button>
+      <div class="topo-titulo">Lançar por arquivo</div>
+      <span></span>
+    </header>
+    <div class="conteudo">
+      <p class="dica-foto">Escolha a nota, o recibo ou o comprovante: <b>PDF</b>, <b>foto</b> ou o <b>XML da nota fiscal</b>. A IA lê e preenche o lançamento.
+        Escolheu mais de um? Tudo vira <b>um lançamento só</b>.</p>
+      <div class="nao-vale">Não vale fatura de cartão nem extrato do banco: lance cada gasto pela nota dele.</div>
+      <div class="arq-lista oculto" id="arq-lista"></div>
+      <div class="ia-neutra oculto" id="arq-ia">📄 A IA lê os arquivos sozinha e preenche o lançamento. Pode salvar.</div>
+      <div class="linha-botoes botoes-foto grandes um">
+        <label class="botao arquivo"><span class="icone-grande" aria-hidden="true">📄</span><span id="arq-escolher-texto">Escolher arquivo</span>
+          <input type="file" multiple id="arq-input" accept="application/pdf,.pdf,image/*,.xml,text/xml,application/xml,.doc,.docx,.odt,.xls,.xlsx,.ods,.csv,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+      </div>
+      <button class="botao primario grande" id="arq-salvar" disabled>Salvar</button>
+    </div>
+  </section>
+
+  <!-- ============ CONFIGURAÇÕES ============ -->
+  <section id="tela-config" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="cfg-voltar" aria-label="Voltar">←</button>
+      <div class="topo-titulo">Configurações</div>
+      <span></span>
+    </header>
+    <div class="conteudo">
+      <button class="botao novidades" id="cfg-novidades" type="button">✨ O que há de novo</button>
+      <button class="botao cfg-topo" id="cfg-video" type="button">🎬 Como usar o app</button>
+      <button class="botao cfg-topo cfg-hist" id="cfg-historico" type="button">🕘 Histórico</button>
+
+      <label>Sua conta</label>
+      <div class="conta-info" id="cfg-conta"></div>
+      <div class="linha-botoes">
+        <button class="botao pequeno" id="cfg-zap" type="button">Alterar WhatsApp</button>
+        <button class="botao pequeno" id="cfg-email" type="button">Alterar e-mail</button>
+        <button class="botao pequeno" id="cfg-senha" type="button">Trocar senha</button>
+      </div>
+
+      <h3>Informações</h3>
+      <dl class="info" id="cfg-info"></dl>
+
+      <div class="linha-botoes">
+        <button class="botao" id="cfg-sync">Sincronizar agora</button>
+        <button class="botao" id="cfg-atualizar">Procurar atualização do app</button>
+      </div>
+      <p class="dica">O app envia tudo sozinho quando o celular estiver no Wi-Fi.</p>
+
+      <h3>Localizações</h3>
+      <button class="botao" id="cfg-lugares" type="button">📍 Minhas localizações</button>
+      <button class="botao" id="cfg-contas-fixas" type="button">📌 Contas fixas</button>
+      <p class="dica">Os postos, oficinas e outras localizações que você já usou. Dá para marcar os favoritos ⭐, corrigir o nome e marcar no mapa.</p>
+
+      <h3>Tela inicial</h3>
+      <label class="marcar"><input type="checkbox" id="cfg-mostrar-grupos"> 👥 Mostrar “Grupos” na tela inicial</label>
+      <p class="dica">Grupos serve para dividir as despesas de uma viagem ou de uma república entre várias pessoas: quem pagou, a parte de cada um e o acerto. Fica escondido para não ocupar espaço; marque se você usa.</p>
+
+      <h3>Câmera</h3>
+      <button class="cam-cfg-bt" type="button" id="cfg-camera"><span class="ic" aria-hidden="true">📷</span><span class="tx"><b>Configurações da câmera</b><small id="cfg-camera-resumo"></small></span><span class="seta" aria-hidden="true">›</span></button>
+
+      <h3>Internet</h3>
+      <label class="marcar dados"><input type="checkbox" id="cfg-dados-moveis"> 📶 Usar os dados móveis também (4G/5G)</label>
+      <p class="dica">Marcado: o app envia e recebe tudo sozinho, no Wi-Fi ou nos dados móveis. Desmarcado: sozinho, só no Wi-Fi; fora dele, toque nas setas ⟳ para enviar na hora. Gasta pouco: um lançamento usa uns 5 KB, e uma foto, menos de 1 MB.</p>
+      <p class="dica oculto" id="cfg-dados-nota"></p>
+
+      <h3>Limpar dados</h3>
+      <p class="dica">Apaga deste celular as fotos e os áudios que já foram enviados, para liberar espaço. Os gastos continuam aqui, e as fotos e os áudios continuam guardados no servidor (dá para ver de novo quando tiver internet).</p>
+      <div class="espaco" id="cfg-espaco"><small class="dica">Calculando o espaço usado…</small></div>
+      <button class="botao" id="cfg-limpar" type="button">🧹 Limpar dados</button>
+
+      <h3>Remover o app</h3>
+      <p class="dica">Apaga deste celular tudo o que o app guardou (lançamentos, fotos e áudios). Tudo continua guardado no servidor: para voltar, abra o link do app e entre com seu e-mail e senha.</p>
+      <p class="dica nota-remover" id="cfg-nota-remover">📌 Para tirar o app do celular, use este botão: ele envia antes o que falta.</p>
+      <div class="coluna-botoes">
+        <button class="botao perigo" id="cfg-sair">Sair da conta neste celular</button>
+        <button class="botao perigo" id="cfg-remover">Remover app</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ GRUPOS (V9): despesas divididas ============ -->
+  <!-- v25: Configurações da câmera (qual câmera usar e as lentes) -->
+  <!-- v26: HISTÓRICO -->
+  <section id="tela-historico" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="hs-voltar" aria-label="Voltar">←</button>
+      <div class="topo-titulo">🕘 Histórico</div>
+      <span></span>
+    </header>
+    <div class="conteudo">
+      <input class="hs-busca" id="hs-busca" type="search" placeholder="🔎 Buscar (ex.: almoço, Onix, 38,90)" autocomplete="off">
+      <div class="hs-chips" id="hs-chips"></div>
+      <div id="hs-corpo"></div>
+    </div>
+  </section>
+
+  <section id="tela-camera-cfg" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="cc-voltar" aria-label="Voltar">←</button>
+      <div class="topo-titulo">Configurações da câmera</div>
+      <span></span>
+    </header>
+    <div class="conteudo">
+      <h3>Qual câmera usar</h3>
+      <div class="cc-caixa">
+        <label class="marcar"><input type="checkbox" id="cfg-camera-sistema"> Usar a câmera do próprio celular</label>
+        <p class="dica">Deixe desmarcado para usar a câmera do app (com foco automático, flash quando o celular permite, as lentes e sem a tela “Repetir / OK”). Marque só se a câmera do app der problema neste celular.</p>
+      </div>
+      <h3>Lentes</h3>
+      <p class="dica oculto" id="cc-lentes-nota">As lentes valem só para a câmera do app (com a câmera do celular, use os botões dela).</p>
+      <div class="cc-caixa" id="cc-lentes"></div>
+    </div>
+  </section>
+  <section id="tela-grupos" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="gr-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">Grupos</div><div class="topo-sub">Despesas divididas</div></div>
+      <span></span>
+    </header>
+    <div class="conteudo">
+      <div id="gr-lista" class="lista-grupos"></div>
+      <button class="botao primario grande" id="gr-criar" type="button">+ Criar grupo</button>
+    </div>
+  </section>
+
+  <!-- ============ GRUPO: resumo e as abas Despesas, Saldos, Acertar e Pessoas ============ -->
+  <section id="tela-grupo" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="gx-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo" id="gx-titulo"></div><div class="topo-sub" id="gx-sub"></div></div>
+      <div class="topo-acoes">
+        <button class="botao-icone" id="gx-config" type="button" aria-label="Opções do grupo" title="Opções do grupo">⚙️</button>
+      </div>
+    </header>
+    <div class="conteudo g-conteudo">
+      <div id="gx-resumo"></div>
+      <div class="g-abas" id="gx-abas" role="tablist"></div>
+      <p class="g-abas-desc" id="gx-abas-desc"></p>
+      <div id="gx-corpo"></div>
+    </div>
+  </section>
+
+  <!-- ============ GRUPO: despesa (nova ou editar) ============ -->
+  <section id="tela-grupo-despesa" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="gd-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo" id="gd-titulo">Despesa do grupo</div><div class="topo-sub" id="gd-sub"></div></div>
+      <span></span>
+    </header>
+    <div class="conteudo g-conteudo" id="gd-conteudo"></div>
+  </section>
+
+  <!-- ============ GRUPO: pessoa (adicionar ou editar) ============ -->
+  <section id="tela-grupo-pessoa" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="gp-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo" id="gp-titulo">Adicionar pessoa</div><div class="topo-sub" id="gp-sub"></div></div>
+      <span></span>
+    </header>
+    <div class="conteudo g-conteudo" id="gp-conteudo"></div>
+  </section>
+
+  <!-- ============ GRUPO: acertar uma despesa (V16) ============ -->
+  <section id="tela-grupo-acerto" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="ga-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo" id="ga-titulo">Acertar</div><div class="topo-sub" id="ga-sub"></div></div>
+      <span></span>
+    </header>
+    <div class="conteudo g-conteudo" id="ga-conteudo"></div>
+  </section>
+
+  <!-- ============ GRUPO: relatório (só para ver no app) ============ -->
+  <section id="tela-grupo-relatorio" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="gl-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">Relatório do grupo</div><div class="topo-sub" id="gl-sub"></div></div>
+      <span></span>
+    </header>
+    <div class="conteudo g-conteudo" id="gl-conteudo"></div>
+  </section>
+
+  <!-- ============ VEÍCULOS (V4): lista dos veículos da conta ============ -->
+  <section id="tela-veiculos" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="vc-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">Veículos</div></div>
+      <span></span>
+    </header>
+    <div id="vc-lista" class="lista-veiculos"></div>
+    <div class="conteudo">
+      <button class="botao primario grande" id="vc-adicionar" type="button">+ Adicionar veículo</button>
+    </div>
+  </section>
+
+  <!-- ============ CADASTRO DO VEÍCULO (novo, editar) ============ -->
+  <section id="tela-veiculo-form" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="vf-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo" id="vf-titulo">Novo veículo</div></div>
+      <span></span>
+    </header>
+    <div class="conteudo">
+      <label>Tipo</label>
+      <div class="tipo-veic" id="vf-tipo"><button type="button" data-tipo="carro" class="on" aria-pressed="true">🚗 Carro</button><button type="button" data-tipo="moto" aria-pressed="false">🏍️ Moto</button></div>
+      <small class="dica oculto" id="vf-tipo-dica">Na moto, os pneus são 2 (dianteiro e traseiro) e não tem estepe.</small>
+      <label for="vf-montadora">Montadora</label>
+      <input id="vf-montadora" list="vf-montadoras" autocapitalize="words" autocomplete="off" placeholder="Ex.: Chevrolet">
+      <datalist id="vf-montadoras"></datalist>
+      <label for="vf-modelo">Modelo</label>
+      <input id="vf-modelo" autocapitalize="words" autocomplete="off" placeholder="Ex.: Onix">
+      <div class="duas-colunas">
+        <div>
+          <label for="vf-ano">Ano</label>
+          <input id="vf-ano" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="Ex.: 2020">
+        </div>
+        <div>
+          <label for="vf-placa">Placa</label>
+          <input id="vf-placa" autocapitalize="characters" autocomplete="off" maxlength="8" placeholder="ABC1D23">
+        </div>
+      </div>
+      <label for="vf-cor">Cor</label>
+      <input id="vf-cor" list="vf-cores" autocapitalize="words" autocomplete="off" placeholder="Ex.: Prata">
+      <datalist id="vf-cores"></datalist>
+      <!-- V12: capacidade do tanque (a IA pesquisa na internet e mostra as fontes) -->
+      <label for="vf-tanque">Capacidade do tanque <small class="opcional">(litros)</small></label>
+      <div class="linha-busca"><input id="vf-tanque" inputmode="decimal" data-num="2" autocomplete="off" placeholder="Ex.: 54"><button class="botao pequeno" type="button" id="vf-buscar-tanque">🔎 Buscar</button></div>
+      <div id="vf-tanque-res"></div>
+      <small class="dica" id="vf-tanque-dica">A busca é feita sozinha quando montadora, modelo e ano estão preenchidos. Serve para avisar quando a bomba marcar mais litros do que cabe no tanque.</small>
+      <label for="vf-obs">Observação <small class="opcional">(opcional)</small></label>
+      <textarea id="vf-obs" rows="3" maxlength="1000" autocapitalize="sentences" placeholder="Ex.: Carro alugado para a viagem"></textarea>
+      <small class="contador-letras" id="vf-obs-contador"></small>
+      <!-- V10: fotos do veículo (quantas quiser; aparecem no ℹ️) -->
+      <label>Fotos do veículo <small class="opcional">(opcional)</small></label>
+      <div class="fotos" id="vf-fotos"></div>
+      <div class="linha-botoes botoes-foto">
+        <button class="botao pequeno" type="button" id="vf-camera">📷 Tirar foto</button>
+        <label class="botao pequeno arquivo">🖼️ Galeria<input type="file" accept="image/*" multiple id="vf-galeria"></label>
+      </div>
+      <p class="erro" id="vf-erro"></p>
+      <div class="rodape-form">
+        <button class="botao primario grande" id="vf-salvar" type="button">Salvar</button>
+        <button class="botao perigo" id="vf-excluir" type="button">Excluir veículo</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ VEÍCULO: extrato (tudo o que o veículo já gastou) ============ -->
+  <section id="tela-veiculo" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="vx-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo" id="vx-titulo"></div><div class="topo-sub" id="vx-sub"></div></div>
+      <div class="topo-acoes">
+        <button class="botao-icone" id="vx-info" type="button" aria-label="Informações do veículo" title="Informações do veículo">ℹ️</button>
+        <button class="botao-icone" id="vx-config" type="button" aria-label="Configurações do veículo" title="Configurações do veículo">⚙️</button>
+      </div>
+    </header>
+    <div class="totais" id="vx-totais"></div>
+    <div id="vx-lista" class="com-fab"></div>
+    <button id="vx-mais" class="fab" type="button" aria-label="Lançar gasto do veículo" title="Lançar gasto do veículo"><span aria-hidden="true">+</span></button>
+  </section>
+
+  <!-- ============ VEÍCULO: despesas e impostos (escolher o tipo) ============ -->
+  <section id="tela-v-menu" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="vm-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo" id="vm-titulo"></div><div class="topo-sub" id="vm-sub"></div></div>
+      <span></span>
+    </header>
+    <div class="conteudo"><div class="grade-opcoes" id="vm-opcoes"></div></div>
+  </section>
+
+  <!-- ============ VEÍCULO: lista de um tipo (manutenção, seguro, IPVA, licenciamento, multas, outros, galeria) ============ -->
+  <section id="tela-v-lista" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="vl-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo" id="vl-titulo"></div><div class="topo-sub" id="vl-sub"></div></div>
+      <span></span>
+    </header>
+    <div class="conteudo sem-fundo"><button class="botao primario grande" id="vl-adicionar" type="button">+ Adicionar</button></div>
+    <div class="totais" id="vl-totais"></div>
+    <div id="vl-lista" class="lista-fim"></div>
+  </section>
+
+  <!-- ============ VEÍCULO: gasto (novo, editar, revisar) — os campos mudam com o tipo ============ -->
+  <section id="tela-v-registro" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="vr-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo" id="vr-titulo"></div><div class="topo-sub" id="vr-sub"></div></div>
+      <span></span>
+    </header>
+    <div class="conteudo" id="vr-conteudo"></div>
+  </section>
+
+  <!-- ============ VEÍCULO: compartilhar com outras contas (V5) ============ -->
+  <section id="tela-v-compartilhar" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="vs-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">Compartilhar veículo</div><div class="topo-sub" id="vs-sub"></div></div>
+      <span></span>
+    </header>
+    <div class="conteudo">
+      <p class="dica">A pessoa vê tudo deste veículo e lança gastos nele, mas só altera ou exclui o que ela mesma lançou. Você continua podendo tudo e tira a pessoa quando quiser.</p>
+      <div id="vs-aviso"></div>
+      <h3>Com quem está compartilhado</h3>
+      <div id="vs-pessoas"></div>
+      <h3>Compartilhar com mais alguém</h3>
+      <label for="vs-nome">Primeiro nome da pessoa</label>
+      <input id="vs-nome" autocapitalize="words" autocomplete="off" placeholder="Ex.: Maria">
+      <label for="vs-email">E-mail da pessoa</label>
+      <input id="vs-email" type="email" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="nome@gmail.com">
+      <small class="dica">O mesmo e-mail que a pessoa cadastrou no app dela. Precisa de internet.</small>
+      <p class="erro" id="vs-erro"></p>
+      <button class="botao primario grande" id="vs-compartilhar" type="button">👥 Compartilhar</button>
+    </div>
+  </section>
+
+  <!-- ============ RELATÓRIO DO VEÍCULO (V7) ============ -->
+  <section id="tela-v-relatorio" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="rl-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">Relatório</div><div class="topo-sub" id="rl-sub"></div></div>
+      <span></span>
+    </header>
+    <div class="conteudo"><div class="grade-opcoes" id="rl-opcoes">
+      <button class="opcao-grande" type="button" id="rl-gastos" data-rel="v-gastos"><span class="icone-grande">📊</span><b>Gastos</b><small>Lista e gráfico do que foi gasto no período</small></button>
+      <button class="opcao-grande" type="button" id="rl-desempenho" data-rel="v-desempenho"><span class="icone-grande">🚀</span><b>Desempenho</b><small>Km rodados, consumo e custo por km</small></button>
+      <button class="opcao-grande" type="button" id="rl-pneus" data-rel="v-pneus"><span class="icone-grande">🛞</span><b>Pneus</b><small>Quando cada pneu foi trocado e quanto durou</small></button>
+      <button class="opcao-grande exportar" type="button" id="rl-exportar"><span class="icone-grande">📥</span><span class="exp-ftexto"><b>Exportar planilha</b><small>Tudo numa planilha caprichada: gastos, abastecimentos, desempenho e gráficos</small></span></button>
+    </div></div>
+  </section>
+  <section id="tela-v-gastos" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="rg-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">Relatório · Gastos</div><div class="topo-sub" id="rg-sub"></div></div>
+      <span></span>
+    </header>
+    <div class="conteudo" id="rg-corpo"></div>
+  </section>
+  <section id="tela-v-desempenho" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="rd-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">Relatório · Desempenho</div><div class="topo-sub" id="rd-sub"></div></div>
+      <span></span>
+    </header>
+    <div class="conteudo" id="rd-corpo"></div>
+  </section>
+
+  <!-- V12: Meus lugares e um lugar -->
+  <section id="tela-contas-fixas" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="cf-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">📌 Contas fixas</div><div class="topo-sub">Aparecem no calendário como previstas</div></div>
+      <span></span>
+    </header>
+    <div class="conteudo" id="cf-corpo"></div>
+  </section>
+  <section id="tela-lugares" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="lg-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">Minhas localizações</div><div class="topo-sub">As que você já usou ou cadastrou</div></div>
+      <span></span>
+    </header>
+    <div id="lg-corpo"></div>
+  </section>
+  <section id="tela-lugar" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="lu-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">Localização</div><div class="topo-sub" id="lu-sub"></div></div>
+      <span></span>
+    </header>
+    <div class="conteudo">
+      <label for="lu-nome">Nome</label>
+      <input id="lu-nome" autocapitalize="words" autocomplete="off">
+      <label for="lu-cat">Categoria</label>
+      <select id="lu-cat"></select>
+      <label class="marcar"><input type="checkbox" id="lu-online"> 🌐 Loja online (compra pela internet)</label>
+      <div class="online-caixa oculto" id="lu-online-nota"></div>
+      <div id="lu-end-bloco">
+      <label for="lu-end">Endereço</label>
+      <input id="lu-end" autocapitalize="sentences" autocomplete="off" placeholder="Rua, número — cidade">
+      </div>
+      <div id="lu-mapa-bloco">
+      <div class="mini-mapa oculto" id="lu-mapa"></div>
+      <small class="dica" id="lu-ponto"></small>
+      <div class="linha-botoes"><button class="botao pequeno" type="button" id="lu-mudar">🗺️ Mudar no mapa</button><button class="botao pequeno" type="button" id="lu-aqui">📍 Estou aqui agora</button></div>
+      </div>
+      <label class="marcar"><input type="checkbox" id="lu-fav"> ⭐ Favorito (aparece primeiro na hora de lançar)</label>
+      <div class="apelidos oculto" id="lu-apelidos"></div>
+      <div class="fichas oculto" id="lu-fichas"></div>
+      <div class="rodape-form"><button class="botao primario grande" type="button" id="lu-salvar">Salvar</button></div>
+      <div class="lu-acoes">
+        <button class="botao" type="button" id="lu-juntar">🔗 Juntar com outra localização</button>
+        <p class="dica">Use quando a mesma localização aparece duas vezes na lista.</p>
+        <button class="botao perigo" type="button" id="lu-excluir">🗑️ Excluir esta localização</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- V12: Relatório · Pneus -->
+  <section id="tela-v-pneus" class="tela oculto">
+    <header class="topo">
+      <button class="botao-icone" id="rp-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo">Relatório · Pneus</div><div class="topo-sub" id="rp-sub"></div></div>
+      <span></span>
+    </header>
+    <div class="conteudo" id="rp-corpo"></div>
+  </section>
+
+  <!-- ============ APP REMOVIDO ============ -->
+  <section id="tela-removido" class="tela oculto">
+    <div class="boas-vindas">
+      <img src="icones/icone-192.png" alt="" class="logo">
+      <h1 id="rem-titulo">App removido</h1>
+      <p id="rem-texto">Os dados do app foram apagados deste celular. O que já tinha sido enviado continua guardado no servidor.</p>
+      <div class="caixa-ia passos">
+        <b>Agora tire o ícone da tela do celular:</b>
+        <ol>
+          <li>Toque e segure o ícone <b id="rem-icone">Controle de Gastos</b> na tela inicial do celular.</li>
+          <li>Escolha <b>Desinstalar</b> (ou arraste o ícone até <b>Desinstalar</b>/<b>Remover</b>).</li>
+        </ol>
+        <small class="dica">Se o app estava aberto no navegador, é só fechar a aba.</small>
+      </div>
+      <p id="rem-voltar">Para voltar a usar, abra o link do app no Google Chrome e entre com seu e-mail e senha.</p>
+    </div>
+  </section>
+
+  <!-- ============ RECORTE DE FOTO ============ -->
+  <div id="recorte" class="recorte oculto" role="dialog" aria-label="Recortar a foto">
+    <div class="recorte-topo">
+      <b id="recorte-titulo">Recortar a foto</b>
+      <div class="recorte-topo-botoes">
+        <button id="recorte-repetir" class="botao pequeno escuro oculto" type="button">↺ Repetir foto</button>
+        <button id="recorte-descartar" class="botao pequeno escuro" type="button">Descartar</button>
+      </div>
+    </div>
+    <div class="recorte-area" id="recorte-area">
+      <canvas id="recorte-canvas"></canvas>
+      <div id="recorte-caixa" class="recorte-caixa">
+        <span class="alca" data-alca="nw"></span><span class="alca" data-alca="ne"></span>
+        <span class="alca" data-alca="sw"></span><span class="alca" data-alca="se"></span>
+      </div>
+    </div>
+    <div class="recorte-botoes">
+      <button id="recorte-girar" class="botao escuro" type="button">↻ Girar</button>
+      <button id="recorte-inteira" class="botao escuro" type="button">Foto inteira</button>
+      <button id="recorte-outra" class="botao escuro claro oculto" type="button">📷 Usar e tirar outra</button>
+      <button id="recorte-usar" class="botao primario" type="button">Usar foto</button>
+    </div>
+  </div>
+
+  <!-- V12: marcar o lugar no mapa (arrasta o mapa até o alfinete ficar em cima do lugar) -->
+  <div id="mapa-lugar" class="mapa-lugar oculto" role="dialog" aria-label="Marcar o lugar no mapa">
+    <header class="topo">
+      <button class="botao-icone" id="ml-voltar" aria-label="Voltar">←</button>
+      <div class="topo-textos"><div class="topo-titulo" id="ml-titulo">Marcar o lugar</div><div class="topo-sub" id="ml-sub"></div></div>
+      <span></span>
+    </header>
+    <div id="ml-mapa" class="ml-mapa"></div>
+    <div class="ml-alfinete" aria-hidden="true"><svg viewBox="0 0 34 46"><ellipse cx="17" cy="43" rx="8" ry="3" fill="rgba(0,0,0,.25)"/><path d="M17 42 C 10 28, 1 21, 1 14 A 16 16 0 1 1 33 14 C 33 21, 24 28, 17 42 Z" fill="#d93025" stroke="#a51d14" stroke-width="1.5"/><circle cx="17" cy="14" r="6" fill="#fff"/></svg></div>
+    <div class="ml-dica" id="ml-dica">Arraste o mapa até o alfinete ficar em cima do lugar, ou toque no lugar. Dá para aumentar com dois dedos.</div>
+    <div class="ml-gps" id="ml-gps"></div>
+    <button class="ml-onde" id="ml-onde" type="button" aria-label="Ir para onde estou">◎</button>
+    <div class="ml-baixo"><small>📍 O alfinete está em</small><b id="ml-end">…</b><button class="botao primario grande" type="button" id="ml-usar">Usar este lugar</button></div>
+  </div>
+
+  <!-- V12: aviso do envio do pedido de melhoria (em segundo plano) -->
+  <div id="fila-envio" class="fila-envio oculto" role="status" aria-live="polite"></div>
+
+  <!-- ============ CÂMERA DO APP ============ -->
+  <div id="camera" class="camera oculto" role="dialog" aria-label="Câmera">
+    <video id="camera-video" playsinline muted autoplay></video>
+    <div id="camera-foco" class="camera-foco oculto" aria-hidden="true"></div>
+    <div class="camera-topo">
+      <button id="camera-fechar" class="camera-botao" type="button" aria-label="Fechar a câmera">✕</button>
+      <b id="camera-titulo">Foto da nota</b>
+      <button id="camera-lanterna" class="camera-botao oculto" type="button" aria-label="Ligar a lanterna" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7 2v11h3v9l7-12h-4l4-8z"/></svg>
+      </button>
+    </div>
+    <div id="camera-carregando" class="camera-carregando oculto">Preparando a câmera…</div>
+    <div id="camera-dica" class="camera-dica oculto">Toque na nota para focar.<br>Se ficar borrado, afaste um pouco o celular.</div>
+    <div id="camera-msg" class="camera-msg oculto"></div>
+    <button id="camera-zoom" class="camera-zoom oculto" type="button">1,0×</button>
+    <div id="camera-lentes" class="camera-lentes oculto" role="group" aria-label="Lentes"></div>
+    <div id="camera-ident" class="camera-ident oculto"></div>
+    <div class="camera-baixo">
+      <span class="camera-vaga"><label id="camera-galeria" class="camera-galeria oculto" for="camera-galeria-input"><span class="q" aria-hidden="true">🖼️</span>Galeria</label></span>
+      <button id="camera-disparo" class="camera-disparo" type="button" aria-label="Tirar foto"></button>
+      <span class="camera-vaga"></span>
+
+    </div>
+  </div>
+  <input type="file" accept="image/*" capture="environment" id="camera-sistema" class="invisivel" tabindex="-1" aria-hidden="true">
+  <input type="file" accept="image/*" multiple id="camera-galeria-input" class="invisivel" tabindex="-1" aria-hidden="true">
+
+  <!-- ============ VISOR DE FOTOS ============ -->
+  <div id="visor" class="visor oculto" role="dialog" aria-label="Foto">
+    <div id="visor-palco" class="visor-palco">
+      <img id="visor-img" class="oculto" alt="Foto" draggable="false">
+    </div>
+    <div id="visor-msg" class="visor-msg oculto" role="status"></div>
+    <div class="visor-topo">
+      <button id="visor-fechar" class="camera-botao" type="button" aria-label="Fechar a foto">✕</button>
+      <b id="visor-contador"></b>
+      <span></span>
+    </div>
+    <button id="visor-ant" class="visor-seta esquerda oculto" type="button" aria-label="Foto anterior">‹</button>
+    <button id="visor-prox" class="visor-seta direita oculto" type="button" aria-label="Próxima foto">›</button>
+  </div>
+
+  <div id="toast" class="toast oculto"></div>
+  <div id="dialogo"></div>
+
+  <script src="config.js"></script>
+  <script src="base.js"></script>
+  <script src="versoes.js"></script>
+  <script src="trava.js"></script>
+  <script src="banco.js"></script>
+  <script src="rascunho.js"></script>
+  <script src="api.js"></script>
+  <script src="instalar.js"></script>
+  <script src="gravador.js"></script>
+  <script src="fotos.js"></script>
+  <script src="qr.js"></script>
+  <script src="permissoes.js"></script>
+  <script src="camera.js"></script>
+  <script src="recorte.js"></script>
+  <script src="visor.js"></script>
+  <script src="sincronizacao.js"></script>
+  <script src="veiculos.js"></script>
+  <script src="grupos.js"></script>
+  <script src="relatorio.js"></script>
+  <script src="pneus.js"></script>
+  <script src="vendor/leaflet.js"></script>
+  <script src="lugares.js"></script>
+  <script src="radar.js"></script>
+  <script src="contas-fixas.js"></script>
+  <script src="calendario.js"></script>
+  <script src="exportar.js"></script>
+  <script src="relatorio-lanc.js"></script>
+  <script src="pedidos-fundo.js"></script>
+  <script src="melhorias.js"></script>
+  <script src="video.js"></script>
+  <script src="historico.js"></script>
+  <script src="mudanca.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
